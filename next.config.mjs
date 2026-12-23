@@ -1,4 +1,5 @@
-export default {
+import {withWorkflow} from "workflow/next";
+export default withWorkflow({
   devIndicators: false,
   outputFileTracingRoot: process.cwd(),
   async headers() {
@@ -22,4 +23,4 @@ export default {
   },
   serverExternalPackages: ["@stellar/stellar-sdk"],
   poweredByHeader: false,
-};
+});

@@ -14,7 +14,8 @@
     "react-dom": "^19.3.1",
     "tailwindcss": "^3.4.19",
     "tsx": "^4.23.16",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "workflow": "^5.13.2"
   },
   "name": "orbitclear",
   "version": "1.0.0",
@@ -27,9 +28,18 @@
     "test": "tsx --test tests/*.test.ts",
     "deploy:contract": "tsx scripts/deploy.ts",
     "proof": "tsx scripts/proof.ts",
-    "smoke": "tsx scripts/smoke.ts"
+    "smoke": "tsx scripts/smoke.ts",
+    "check": "tsx scripts/check.ts",
+    "recovery": "tsx scripts/recovery-check.ts"
   },
   "engines": {
     "node": ">=22.12"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "$postcss"
+    },
+    "axios": "1.23.0",
+    "minimatch@10.2.6": "11.0.22"
   }
 }

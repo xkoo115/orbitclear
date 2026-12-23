@@ -1,3 +1,6 @@
+import { start } from "workflow/api";
+import { guardEscrow } from "../../../workflows/escrow";
+import { issueTicket } from "../../../lib/maintenance";
 import { NextRequest, NextResponse } from "next/server";
 import { randomBytes } from "node:crypto";
 import { Workspace, horizon, history, hex, digest } from "../../../lib/ledger";
@@ -93,10 +96,25 @@ export async function POST(r: NextRequest) {
             owner,
             account(workspace, job.participant),
           );
+          if (job.status === "Submitted") {
+            await start(guardEscrow, [
+              issueTicket({
+                workspace,
+                id,
+                participant: job.participant,
+                action: "pay",
+              }),
+              Date.now() + 135000,
+            ]);
+          }
           await payer.pay(job);
         } else if (action === "claim") {
           if (job.status !== "Open") return error("conflict", 409);
           if (job.tier > (await ws.score())) return error("locked", 403);
+          await start(guardEscrow, [
+            issueTicket({ workspace, id, participant, action: "claim" }),
+            Date.now() + 30000,
+          ]);
           await ws.claim(id, participant);
         } else if (action === "submit") {
           if (job.worker !== worker) return error("denied", 403);

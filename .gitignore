@@ -11,3 +11,7 @@ test_snapshots/
 .vercel
 
 .orbit/
+
+.workflow/
+app/.well-known/workflow/
+/.swc

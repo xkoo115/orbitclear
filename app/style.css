@@ -1348,3 +1348,30 @@ html[dir="rtl"] :is(h1, h2, h3, b, strong) {
     transition: none !important;
   }
 }
+.recovery {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.recovery summary {
+  color: var(--green);
+  font-weight: 600;
+}
+.recovery .pair,
+.recovery form {
+  margin-top: 16px;
+  gap: 12px;
+}
+.recovery .pair button {
+  height: auto;
+  padding: 10px 6px;
+  font-size: 13px;
+}
+.recovery .consent {
+  flex-direction: row;
+  align-items: flex-start;
+  line-height: 1.5;
+}
+.recovery input[type="checkbox"] {
+  width: auto;
+  margin: 4px 4px 0 0;
+}

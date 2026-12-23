@@ -1,4 +1,5 @@
 "use client";
+import { Recovery } from "./recovery";
 import { useEffect, useState, useRef } from "react";
 import {
   Activity,
@@ -298,6 +299,7 @@ export default function Home() {
           ),
       )}
       <p>{t("security")}</p>
+      <Recovery t={t} token={token.current} storage={storage} />
       {token.current && (
         <button className="secondary" onClick={resetHome}>
           <LayoutDashboard />

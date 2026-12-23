@@ -85,9 +85,21 @@ async function verify() {
   await owner("pay", { id: 1 }, 409);
   await worker("claim", { id: 3 });
   const before = await horizon("accounts/" + start.owner);
-  await wait(Math.max(0, 65000 - (Date.now() - startTime)));
-  const returned = await owner("reclaim", { id: 2 });
-  assert.equal(returned.jobs[1].status, "Reclaimed");
+  // No reclaim request is sent. Only the server workflow can return this assignment.
+  let returned: Board | undefined;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await wait(
+      attempt === 0 ? Math.max(0, 66000 - (Date.now() - startTime)) : 10000,
+    );
+    returned = await audit("refresh");
+    if (
+      returned.jobs[1].status === "Reclaimed" &&
+      returned.events.some((e) => e.action === "reclaim")
+    )
+      break;
+  }
+  if (!returned || returned.jobs[1].status !== "Reclaimed")
+    throw Error("Background reclaim timeout");
   const receipt = returned.events.find((e) => e.action === "reclaim")!;
   const tx = await horizon("transactions/" + receipt.hash);
   const after = await horizon("accounts/" + start.owner);

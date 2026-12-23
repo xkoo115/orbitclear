@@ -85,3 +85,14 @@ test("every language covers all actions, states and errors", () => {
     assert.ok(duration(60, locale));
   }
 });
+import { pack, unpack } from "../lib/backup";
+test("backup requires both file and passphrase, rejects modification", async () => {
+  const pw = randomBytes(20).toString("base64");
+  const capsule = randomBytes(115).toString("base64url");
+  const file = await pack(capsule, pw);
+  assert.equal(await unpack(file, pw), capsule);
+  await assert.rejects(unpack(file, pw + "x"));
+  file[50] ^= 1;
+  await assert.rejects(unpack(file, pw));
+  await assert.rejects(pack(capsule, "short"));
+});
