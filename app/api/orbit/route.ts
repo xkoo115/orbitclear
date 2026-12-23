@@ -1,162 +1,177 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHmac, randomBytes } from "node:crypto";
-import { Keypair } from "@stellar/stellar-sdk";
-import { Workspace, horizon, u32 } from "../../../lib/ledger";
+import { randomBytes } from "node:crypto";
+import { Workspace, horizon, history, hex, digest } from "../../../lib/ledger";
+import { account, access, invite, open, seal } from "../../../lib/access";
 import { fund } from "../../../lib/network";
-import { batch, numberIn, link } from "../../../lib/validate";
+import { batch, link, numberIn } from "../../../lib/validate";
+
 export const maxDuration = 120;
-const secret =
-  process.env.ORBIT_SESSION_KEY ||
-  (process.env.VERCEL ? "" : randomBytes(32).toString("hex"));
 const locks = new Set<string>();
 const error = (message: string, status = 400) =>
-  NextResponse.json({ error: message }, { status });
+  NextResponse.json(
+    { error: message },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
+const allowed = {
+  client: ["refresh", "create", "pay", "cancel", "reopen", "reclaim", "invite"],
+  worker: ["refresh", "claim", "submit", "reclaim"],
+  auditor: ["refresh"],
+};
+function brief(b: { name: unknown; details: unknown }) {
+  if (
+    typeof b.name !== "string" ||
+    !b.name.trim() ||
+    b.name.length > 72 ||
+    typeof b.details !== "string" ||
+    b.details.length > 480
+  )
+    throw Error("Invalid input");
+  return JSON.stringify({ name: b.name.trim(), details: b.details.trim() });
+}
 export async function POST(r: NextRequest) {
-  if (!secret || secret.length < 32)
-    return error("Session configuration required", 503);
+  const origin = r.headers.get("origin");
   if (
     !r.headers.get("content-type")?.startsWith("application/json") ||
-    Number(r.headers.get("content-length")) > 4096 ||
+    Number(r.headers.get("content-length")) > 8192 ||
     r.headers.get("sec-fetch-site") === "cross-site" ||
-    (r.headers.get("origin") &&
-      new URL(r.headers.get("origin")!).host !== r.headers.get("host"))
+    (origin &&
+      origin !== "https://" + r.headers.get("host") &&
+      origin !== "http://" + r.headers.get("host"))
   )
-    return error("Request denied", 403);
-  const previous = r.cookies.get("orbit")?.value;
+    return error("denied", 403);
+  const previous = r.cookies.get("oc_session")?.value;
   const session =
     previous && /^[a-f0-9]{64}$/.test(previous)
       ? previous
       : randomBytes(32).toString("hex");
-  const key = (label: string) =>
-    Keypair.fromRawEd25519Seed(
-      createHmac("sha256", secret)
-        .update(session + ":" + label)
-        .digest(),
-    );
-  const owner = key("client");
-  const pub = owner.publicKey();
-  if (locks.has(pub))
-    return error("Transaction in progress. Refresh shortly.", 409);
-  locks.add(pub);
+  let lock = "";
   try {
-    const b = await r.json();
-    const index = numberIn(b.index ?? 0, 0, 99);
-    const ws = new Workspace(owner, key("worker" + index));
-    const worker = ws.worker.publicKey();
+    const raw = await r.text();
+    if (raw.length > 8192) return error("invalid");
+    const b = JSON.parse(raw);
+    const { workspace, role, participant } = access(session, b.token);
     const action = b.action;
-    if (
-      ![
-        "refresh",
-        "demo",
-        "create",
-        "claim",
-        "submit",
-        "reclaim",
-        "pay",
-        "reopen",
-      ].includes(action)
-    )
-      return error("Unknown request");
-    if (action === "create") batch(b);
-    if (action === "submit") link(b.url);
-    if (!previous && action !== "demo" && action !== "create")
-      return error("Start a new workspace to continue.", 401);
-    const events: { label: string; hash: string; id: number; ms?: number }[] =
-      [];
-    let first = 0;
+    if (!allowed[role].includes(action)) return error("denied", 403);
+    if (action !== "refresh" && previous !== session)
+      return error("expired", 401);
+    const owner = account(workspace),
+      pub = owner.publicKey();
+    const ws = new Workspace(owner, account(workspace, participant));
+    const worker = ws.worker.publicKey();
+    if (action === "invite") {
+      if (!["worker", "auditor"].includes(b.role)) return error("invalid");
+      return NextResponse.json(
+        { token: invite(workspace, b.role) },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
     if (action !== "refresh") {
+      if (locks.has(pub)) return error("conflict", 409);
+      locks.add(pub);
+      lock = pub;
       const rows = await ws.list();
       const pending = rows.find((j) => j.status === "Paying");
       if (pending && (action !== "pay" || pending.id !== b.id))
-        return error("Finish the pending payout first.");
-      if (action === "demo" || action === "create") {
+        return error("pending", 409);
+      if (action === "create") {
+        const args = batch(b);
+        const encrypted = seal(workspace, "brief", brief(b));
+        if (rows.length + args[0] > 40) return error("full");
+        const first = numberIn(b.first, 1, 40);
+        if (first !== rows.length + 1) return error("conflict", 409);
         if (!rows.length && !(await horizon("accounts/" + pub)))
           await fund(owner);
-        if (rows.length + (action === "demo" ? 3 : b.units) > 40)
-          return error("This workspace has reached its 40 task limit.");
-        const receipt =
-          action === "demo" ? await ws.demo() : await ws.create(...batch(b));
-        first = Number(receipt.result);
-        events.push({
-          label: action === "demo" ? "Guided demo funded" : "Batch funded",
-          hash: receipt.hash,
-          id: first,
-        });
+        await ws.create(...args, encrypted, first);
       } else {
-        const id = numberIn(b.id, 1, 40);
-        const job = rows.find((j) => j.id === id);
-        if (!job) return error("Task not found");
+        const id = numberIn(b.id, 1, 40),
+          job = rows.find((j) => j.id === id);
+        if (!job) return error("invalid");
         if (action === "pay") {
-          const started = Date.now();
-          const p = await ws.pay(job);
-          if (p.reservation)
-            events.push({ label: "Payout reserved", hash: p.reservation, id });
-          events.push(
-            { label: "Sponsored payout", hash: p.payout, id },
-            {
-              label: "Credit issued",
-              hash: p.settlement,
-              id,
-              ms: Date.now() - started,
-            },
+          if (!job.participant || !["Submitted", "Paying"].includes(job.status))
+            return error("conflict", 409);
+          const payer = new Workspace(
+            owner,
+            account(workspace, job.participant),
           );
-        } else {
-          if (action === "claim" && job.tier > (await ws.score()))
-            return error("Complete a Tier 0 task to unlock this task.");
-          const receipt =
-            action === "submit"
-              ? await ws.submit(id, link(b.url))
-              : action === "claim"
-                ? await ws.claim(id)
-                : await ws.write(action, u32(id));
-          const label =
-            action === "submit"
-              ? "Work submitted"
-              : action === "claim"
-                ? "Task claimed"
-                : action === "reclaim"
-                  ? "Funds reclaimed"
-                  : "Task reopened";
-          events.push({ label, hash: receipt.hash, id });
-        }
+          await payer.pay(job);
+        } else if (action === "claim") {
+          if (job.status !== "Open") return error("conflict", 409);
+          if (job.tier > (await ws.score())) return error("locked", 403);
+          await ws.claim(id, participant);
+        } else if (action === "submit") {
+          if (job.worker !== worker) return error("denied", 403);
+          const url = link(b.url);
+          await ws.submit(id, url, seal(workspace, "delivery:" + id, url));
+        } else await ws.write(action, id);
       }
     }
-    const [jobs, score, acct] = await Promise.all([
+    const [rows, score, acct] = await Promise.all([
       ws.list(),
-      ws.score(),
-      horizon("accounts/" + worker),
+      role === "worker" ? ws.score() : 0,
+      role === "worker" ? horizon("accounts/" + worker) : null,
     ]);
+    const events = rows.length ? await history(pub) : [];
+    const jobs = rows.map((j) => {
+      const {
+        brief: encrypted,
+        participant: subject,
+        link: sealed,
+        ...job
+      } = j;
+      const info = JSON.parse(open(workspace, "brief", encrypted));
+      const mine = role === "worker" && subject === participant;
+      const url =
+        sealed && (role === "client" || mine)
+          ? open(workspace, "delivery:" + j.id, sealed)
+          : undefined;
+      if (url && hex(digest(url)) !== job.delivery) throw Error("invalid");
+      return {
+        ...job,
+        name: info.name,
+        details: role === "auditor" ? "" : info.details,
+        url,
+        mine,
+      };
+    });
     const balance = Number(
       acct?.balances.find(
         (v: { asset_type: string }) => v.asset_type === "native",
       )?.balance ?? 0,
     );
     const resp = NextResponse.json(
-      { owner: pub, worker, jobs, score, balance, events, first, index },
+      {
+        role,
+        owner: pub,
+        worker: role === "worker" ? worker : null,
+        jobs,
+        events,
+        balance,
+        score,
+      },
       { headers: { "Cache-Control": "private, no-store" } },
     );
-    if (!previous)
-      resp.cookies.set("orbit", session, {
+    if (previous !== session)
+      resp.cookies.set("oc_session", session, {
         httpOnly: true,
+        sameSite: "lax",
         secure: !!process.env.VERCEL,
-        sameSite: "strict",
-        maxAge: 604800,
+        maxAge: 31536000,
         path: "/",
       });
     return resp;
   } catch (e) {
     const msg = e instanceof Error ? e.message : "";
+    if (["invalidInvite", "ownInvite", "conflict", "config"].includes(msg))
+      return error(msg, 403);
     if (
-      /^(Invalid input|Use an HTTPS link|Use a public link|Friendbot returned \d+|Not payable|Receipt mismatch)$/.test(
-        msg,
-      )
+      msg === "Invalid input" ||
+      msg.startsWith("Use ") ||
+      e instanceof SyntaxError
     )
-      return error(msg);
-    return error(
-      "Could not confirm this action on Testnet. Refresh to check the ledger before retrying.",
-      502,
-    );
+      return error("invalid");
+    if (msg.startsWith("Friendbot")) return error("faucet", 503);
+    return error("network", 502);
   } finally {
-    locks.delete(pub);
+    if (lock) locks.delete(lock);
   }
 }

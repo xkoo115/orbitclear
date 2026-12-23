@@ -1,14 +1,16 @@
 # OrbitClear
 
-[Try the live app](https://orbitclear-phi.vercel.app) · [Stellar Testnet contract](https://stellar.expert/explorer/testnet/contract/CCGFFWBSZE7BRI4YFVO7QFRLATCUKXAQEKKO752LUFUNYCQOLMGJP4KL) · [Test evidence](lib/proof.json)
+[Open OrbitClear](https://orbitclear-phi.vercel.app) · [View contract](https://stellar.expert/explorer/testnet/contract/CA6ZTEQJ66EB5SVLJMY4UZ642MLRODJIWCNGYUQCU55HXGFERSKAG5BX) · [Project on DoraHacks](https://dorahacks.io/build/56107)
 
-![OrbitClear. A client funds three jobs. A first payout creates a sponsored account, while an expired claim returns its budget.](docs/cover.png)
+![OrbitClear. Work first. Wallet on payday.](docs/cover.png)
 
-A translation agency or data-labeling team can split a batch into small jobs without asking a new contributor to buy XLM before earning it. Each job has its own clock. If a worker misses the deadline, only that job's principal returns to the client. A timely delivery stays eligible for review.
+A client can commission a batch of independent assignments, fund them in XLM and recover one missed assignment without interrupting the rest. A first-time worker can claim and deliver work without a deposit or an existing funded Stellar account. Auditors can check the payment and refund trail independently.
+
+OrbitClear runs on **Stellar Testnet**. It starts with an empty workspace and uses live network transactions. Test XLM has no monetary value. The English interface also supports Simplified Chinese, Traditional Chinese, French, German, Japanese, Russian, Korean, Italian, Spanish, Arabic with right-to-left layout, and Portuguese.
 
 ## How to run
 
-Use Node.js 22.12+ with npm. No wallet, API token or Rust toolchain is needed for the web app.
+Use Node.js 22.12+ with npm. The app connects to an existing contract, so Rust and a personal wallet are optional.
 
 ```sh
 git clone https://github.com/xkoo115/orbitclear.git && cd orbitclear
@@ -16,66 +18,65 @@ cp .env.example .env
 npm ci && npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). The initial view replays a recorded Testnet workspace at ledger 6,399,018. Opening it makes no transactions. **Load guided demo** creates three new tasks on public Testnet and requests free Friendbot XLM for a fresh client when needed. Use only public sample data. Testnet XLM has no monetary value.
+Open [localhost:3000](http://localhost:3000). A local server without ORBIT_SESSION_KEY generates a private key in .orbit/ on first use. Retain it between restarts. For Vercel, use the Next.js preset and configure ORBIT_SESSION_KEY as a sensitive server variable before deploying. Generate an independent value with `openssl rand -hex 32`. Never use a wallet seed or expose the variable to the browser. Keep the same secret across instances and redeployments.
 
-For stable local sessions, set ORBIT_SESSION_KEY privately to a fresh random value of at least 32 characters. For example, generate it with `openssl rand -hex 32`. It is required as a secret on Vercel. A local process uses a temporary random key when unset. Never supply a wallet seed. Sessions use a seven-day HttpOnly cookie. A process restart without a stable secret, cookie loss, or Testnet reset can make a workspace inaccessible.
+## Working together
 
-## A two-minute walkthrough
+1. **Client** · Choose **New batch**. Set a title, delivery instructions, 1–8 tasks, reward, time window and tier. The first batch requests free test XLM for the client from Friendbot. Each new workspace supports 40 tasks. A client can withdraw unclaimed work.
+2. **Worker** · The client opens **Invite → Worker** and copies a private link. Open it in a separate browser profile or on another device. The client's browser cannot claim its own job. Each participant keeps their own browser cookie. Claim an open task and submit an HTTPS delivery link before the deadline.
+3. **Settlement** · In the client workspace, refresh, inspect the submitted link and choose **Approve and pay**. Check the worker balance and credit after confirmation. One paid job unlocks Tier 1 for that worker in this workspace.
+4. **Recovery** · A claim starts the deadline. For a short test choose one minute and leave a claimed task undelivered. Keep a client or worker page open. After expiry the page requests a refund. Reopen the funded task if needed. A timely submission blocks timeout recovery.
+5. **Auditor** · Use an auditor invitation in another browser. Open transactions in Stellar Expert. The API excludes delivery links and instructions from this role, and rejects writes. The amount toggle is a display preference. Stellar amounts are public.
 
-1. **Client** · Load the guided demo. The contract locks 118 XLM in a single call. The 25 XLM job is in review, the 18 XLM job has a 60-second deadline, and the 75 XLM job requires Tier 1.
-2. **Worker** · Check zero balance and Tier 0. The premium job is locked. Switch back to Client, open **Label satellite imagery**, and approve the example delivery. Wait for the three transaction confirmations.
-3. **Worker** · Check 25 XLM and Tier 1, then claim **Validate model outputs**. The contract counts one paid job as one credit. Changing to a new temporary identity starts again at zero.
-4. **Client** · Leave **Transcribe audio clips** untouched. Keep the page open for automatic reclaim. After ledger time passes the deadline, check the returned 18 XLM or reopen the task. A delayed reviewer cannot reclaim a submitted job.
-5. **Auditor** · Reveal the masked amounts. Open the transaction log and follow a hash to Stellar Expert. Network fees are separate from the returned principal.
+Invitations are bearer links valid for 30 days. Only share them with intended participants. Each role can use the link from multiple devices. A new browser cookie creates a separate identity, even with the same worker link. Keep the original browser profile and invitation to resume. Personal accounts are custodial and tied to a one-year HttpOnly cookie. There is no identity recovery if the cookie or server secret is lost.
 
-To start from scratch, choose **New batch**, enter a title and delivery instructions, and lock one to eight equal rewards. Switch to Worker, claim an open job and submit an HTTPS link. Review it in Client. The demo supports up to 40 jobs per workspace. Delivery URLs and titles are browser-local metadata. The contract stores the SHA-256 digest of each delivery URL. The demo link is illustrative.
-
-## How OrbitClear works
+## Settlement design
 
 ```mermaid
 flowchart LR
- Client -->|native XLM transfer| Open
- Open -->|tier check and claim| Claimed
- Claimed -->|on-time digest| Submitted
- Claimed -->|expired, return principal| Reclaimed
- Reclaimed -->|fund again| Open
- Submitted -->|client approves and commits hash| Paying
+ Client -->|Lock XLM| Open
+ Open -->|Claim after tier check| Claimed
+ Claimed -->|URL digest before deadline| Submitted
+ Claimed -->|Expired claim| Returned
+ Open -->|Client withdrawal| Returned
+ Returned -->|Refund| Client
+ Returned -->|Fund again| Open
+ Submitted -->|Commit payout hash| Paying
  Paying -->|Classic fee bump| Worker
- Worker -->|relayer confirms receipt| Paid
- Paid -->|reimburse client| Client
- Paid -->|credit plus one| Tier1
+ Worker -->|Relayer confirms receipt| Paid
+ Paid -->|Reimburse sponsor| Client
+ Paid -->|One credit| Tier1
 ```
 
-- [OrbitEscrow](contracts/orbit_escrow/src/lib.rs) uses the native Stellar Asset Contract for XLM custody. The ledger timestamp starts the deadline on claim. Anyone can invoke reclaim on an expired, undelivered job. Storage TTL and task deadlines are separate.
-- [Relayer](lib/ledger.ts) builds a fee-bumped Classic transaction. First payment bundles begin sponsorship, create account with zero starting balance, end sponsorship and payment. The sponsor and worker sign the inner transaction. The sponsor signs the outer one. Repeat payments to an existing account skip creation.
-- [API](app/api/orbit/route.ts) uses a separate sponsor and temporary workers for each workspace. Keys are derived server-side. The client acts as the trusted coordinator. Its authorization represents the worker during claim and submit. The worker's first signing key can exist before a funded account does.
-- [Next.js 15 UI](app/page.tsx) reads Soroban state by simulation and balances from Horizon. The SDK is 17.5 for the current Testnet XDR. The UI uses React, TypeScript, Tailwind, Lucide and local Inter fonts.
+- [Soroban escrow](contracts/orbit_escrow/src/lib.rs) transfers native XLM through the Stellar Asset Contract. Contract storage holds task states, deadlines, payout commitments and workspace-scoped credits. Task deadlines are independent of storage TTL.
+- [Relayer](lib/ledger.ts) pays a new worker with four Classic operations in one fee-bumped transaction. The sponsor begins reserve sponsorship, creates the account at zero, ends sponsorship with the worker's signature and pays the full reward. Later payouts to an existing account skip creation. The client funds fees and reserve requirements.
+- [API](app/api/orbit/route.ts) enforces role grants and matches submissions to the claiming identity. The server derives signing keys and encrypts briefs and delivery links with AES-GCM before storing them on-chain. A URL digest also binds the submitted link. The ledger contains permanent public metadata and encrypted values. Avoid sensitive materials.
+- [Workspace](app/page.tsx) reads contract state, uses Horizon balances, decodes successful transactions and links to public receipts. The browser checks for new data periodically. Average settlement is measured from the reservation ledger close to the settlement close. It excludes time spent waiting before reservation.
+- Next.js 15, React, TypeScript, Rust, Soroban SDK, Stellar SDK, Tailwind, Lucide and Inter. Built with AI assistance for Stellar Hacks Full Orbit.
 
 ## Live Testnet proof
 
-OrbitEscrow ID is `CCGFFWBSZE7BRI4YFVO7QFRLATCUKXAQEKKO752LUFUNYCQOLMGJP4KL`. [Deployment](https://stellar.expert/explorer/testnet/tx/1f2ce17c09a74cb46d96a9b7217193c9e75c4ada1f4090c864c1d42cbe5469f8) · [WASM hash and upload](lib/deployment.json)
+The current contract ID is `CA6ZTEQJ66EB5SVLJMY4UZ642MLRODJIWCNGYUQCU55HXGFERSKAG5BX`. [Deployment receipt](https://stellar.expert/explorer/testnet/tx/a8b4010bc7c3508194d2a1fbe20926cfefe54e1855cf53fa768a3e2152f08e35) · [WASM digest](lib/deployment.json)
 
-| Check | Verifiable result |
+| Operation | Result |
 | --- | --- |
-| [Lock](https://stellar.expert/explorer/testnet/tx/ca219257c31f8a77ed97b92932a3f5c87412960993b10ba5fe471171ae0298f9) | 118 XLM for three jobs |
-| [Sponsored payout](https://stellar.expert/explorer/testnet/tx/89a7da6a89f35ac2ebfdeb767b6879ad7ceb801995c54d1e98d44c7511f04f27) | [Four operations](https://horizon-testnet.stellar.org/transactions/89a7da6a89f35ac2ebfdeb767b6879ad7ceb801995c54d1e98d44c7511f04f27/operations) and [worker balance](https://horizon-testnet.stellar.org/accounts/GCCTS3MSSPRFL65TFOZBCKGG3ROGXVVGLJJLKOLJYO2BRJZOSEAN4PK5) of 25 XLM with two sponsored reserve units |
-| [Settlement](https://stellar.expert/explorer/testnet/tx/c7d35875318a7803968728bb9958e1fce626a09ef3ff2fad84f976596e29ac74) | Reimbursement and one credit, followed by a [Tier 1 claim](https://stellar.expert/explorer/testnet/tx/26b99dc9065a8e9c1db659860be1570b1c32a1be664d3d846fce46a466ad7c86) |
-| [Timeout reclaim](https://stellar.expert/explorer/testnet/tx/a5ead627ca920b292ac6e7dac0b393cc78ebd0fbf81d1aebcf84bc3259522860) | 180,000,000 stroops returned to the original client, verified by balance delta plus transaction fee |
+| [Fund a two-task batch](https://stellar.expert/explorer/testnet/tx/19b732f567a2b370ad93033a32acfa7f12313cd2db817f0eb3aa12c0171826f7) | Two independently claimable rewards of 1.25 XLM |
+| [Sponsored first payout](https://stellar.expert/explorer/testnet/tx/3c257e0f0debe100344d1d3ce3500da4abac81afd4e098188ced93eabf8ac5f9) | [Four operations](https://horizon-testnet.stellar.org/transactions/3c257e0f0debe100344d1d3ce3500da4abac81afd4e098188ced93eabf8ac5f9/operations) and 1.25 XLM credited to the new worker |
+| [Settlement](https://stellar.expert/explorer/testnet/tx/b737a6e0cfb94e5e5a43af5403f001d4c393f727287e5f8d14128f5313b5e7e9) | One credit, then a [successful Tier 1 claim](https://stellar.expert/explorer/testnet/tx/b8ff08a8ddf0ce23f2fea3275cfcff74c50fac105ef377282db2fba851969914) |
+| [Expired task](https://stellar.expert/explorer/testnet/tx/e8a1b0115320d00ef1bd9d575601135aef2e0fe60a59f96e5db5ad434ba3e965) | 12,500,000 stroops returned, checked by balance difference plus fee |
 
-Testnet can reset. These links refer to a real December 2026 run. The recorded 18.2 seconds measures approval through credit in this run. Timing varies with ledger closes, API latency and load.
+## Verification
 
-## Verification and redeployment
+- `npm test` checks amounts, delivery input, sponsorship signatures, role grants, encrypted metadata isolation and translation coverage. `npm run build` produces the production bundle.
+- `npm run proof` performs read-only verification of the above deployment, payment operations, credit and refund against Horizon.
+- `npm run smoke` uses separate cookie jars with a running application. It creates fresh Testnet accounts, submits actual transactions, checks access denial, zero starting balance, payout, duplicate rejection, tier unlock and a 65-second expiry wait. The default URL is http://127.0.0.1:3000. Override with ORBIT_URL. This command spends test XLM only.
+- `cargo test --locked --lib --manifest-path contracts/orbit_escrow/Cargo.toml` runs isolated contract tests. Authorization shortcuts in the Rust test harness are excluded from the deployed WASM. The network tests use signed transactions.
+- To deploy another instance with Rust 1.91.1, run `rustup target add wasm32v1-none`, then `cargo build --locked --release --target wasm32v1-none --manifest-path contracts/orbit_escrow/Cargo.toml` and `npm run deploy:contract`. This updates lib/deployment.json. Rebuild, run the network tests and update the public receipt references for the new instance.
 
-- `npm test` checks input bounds, URL validation, signatures, sponsorship and deterministic retries. `npm run build` checks TypeScript and produces the production app.
-- `cargo test --locked --lib --manifest-path contracts/orbit_escrow/Cargo.toml` runs the host tests with mocked authorizations. Tests cover actual token balance changes, expiry boundaries, incorrect workers, replay and credit gating.
-- With a running server, `npx tsx scripts/smoke.ts` creates a real two-job batch on Testnet, claims, delivers and pays 1.25 XLM, then checks duplicate rejection and worker isolation. Set ORBIT_URL to test a different host.
-- `npm run proof` creates disposable Testnet identities, checks the worker's initial Horizon 404, tests the locked tier, payout and unlock, waits at least 65 seconds from setup and verifies the refund. It writes a fresh lib/proof.json. The README links above remain the original run.
-- To deploy a new instance, use Rust 1.91.1 and `rustup target add wasm32v1-none`. Run `cargo build --locked --release --target wasm32v1-none --manifest-path contracts/orbit_escrow/Cargo.toml` followed by `npm run deploy:contract`. This publishes a new Testnet contract and updates lib/deployment.json. Regenerate proof and rebuild the app afterward.
+## Trust and operational limits
 
-## Honest disclosure
+Account creation and payment are atomic within the Classic transaction. The two surrounding Soroban calls are separate. The trusted relayer represents users, signs for the client and worker, and attests a successful Classic receipt before issuing credit. A pending payment can be resumed with the same committed hash. A failed envelope or sequence conflict can require manual reconciliation. Neither review disputes nor unresponsive clients are automatically adjudicated.
 
-This is an AI-assisted, single-browser hackathon prototype. Roles are switchable perspectives. There is no independent multi-user login, real passkey, compliance verification, private ledger, dispute resolution, or production wallet recovery. Auditor reveal is a UI demonstration. Worker credit is scoped to a client. The browser triggers reclaim while open or on return. An unattended deployment would need a keeper. Histories and assignment descriptions are local to this browser. Network status and balances refresh after actions and on reload.
+Browser-triggered refunds resume on return. Unattended operation needs a keeper, durable key recovery, storage renewal, monitoring and abuse controls. Horizon history and Testnet data may expire or reset. This release supports Testnet only. It has no real-money custody, KYC certification or independent security audit.
 
-Only the Classic account creation and transfer are atomic together. The separate Soroban calls rely on a trusted relayer to attest successful payment. A committed hash allows resuming a pending payout without issuing a different transfer. A permanently failed envelope, sequence conflict or extended outage can require manual reconciliation. Review can remain pending indefinitely. Production work would also require independent signing, persistent indexing, storage renewal, abuse controls and audited recovery paths. Never use real funds or sensitive work.
-
-[MIT](LICENSE) · Built for [Stellar Hacks Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail).
+[MIT license](LICENSE)

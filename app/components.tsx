@@ -1,256 +1,345 @@
-import { useEffect, useRef, useState, ReactNode } from "react";
 import {
+  useEffect,
+  useRef,
+  useState,
+  ReactNode,
+  ButtonHTMLAttributes,
+} from "react";
+import {
+  ArrowDownLeft,
   ArrowUpRight,
-  AudioLines,
   Box,
-  Braces,
   Check,
   CheckCheck,
-  ChevronRight,
-  CircleDollarSign,
   Clock3,
-  FileText,
-  Image as ImageIcon,
-  Languages,
+  Coins,
+  Copy,
+  Eye,
+  EyeOff,
+  FileCheck2,
   Layers,
   LockKeyhole,
-  MonitorSmartphone,
+  ReceiptText,
   RotateCcw,
+  ShieldCheck,
   TimerReset,
+  UserRoundCheck,
+  Wallet,
   X,
   Zap,
 } from "lucide-react";
-import type { Job } from "../lib/ledger";
+import type { Receipt } from "../lib/ledger";
 import {
   Board,
-  Entry,
-  amount,
-  clock,
+  Task,
+  elapsed,
   explorer,
-  shorten,
+  short,
   tag,
 } from "../lib/presentation";
+import { Translate, Locale, duration, countdown, Word } from "../lib/i18n";
 
-export const labels = {
-  Submitted: "In review",
-  Claimed: "In progress",
-  Open: "Open",
-  Paid: "Settled",
-  Reclaimed: "Reclaimed",
-  Paying: "Paying",
-};
-export function Badge({ job }: { job: Job }) {
+export function IconButton({
+  label,
+  children,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <button
+      title={label}
+      aria-label={label}
+      {...props}
+      className={"icon " + (props.className || "")}
+    >
+      {children}
+    </button>
+  );
+}
+export function CopyButton({ value, t }: { value: string; t: Translate }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <IconButton
+      label={t(copied ? "copied" : "copy")}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1800);
+        } catch {
+          window.prompt(t("copy"), value);
+        }
+      }}
+    >
+      {copied ? <Check /> : <Copy />}
+    </IconButton>
+  );
+}
+export function Badge({ job, t }: { job: Task; t: Translate }) {
   return (
     <span className={"badge " + job.status}>
       <i />
-      {labels[job.status]}
+      {t(job.status)}
     </span>
   );
 }
-export function Glyph({ kind }: { kind: number }) {
-  const Icon =
-    [
-      ImageIcon,
-      AudioLines,
-      Braces,
-      Languages,
-      Languages,
-      MonitorSmartphone,
-      FileText,
-    ][kind] || Box;
-  return (
-    <span className={"glyph g" + kind}>
-      <Icon size={19} />
-    </span>
-  );
-}
-export function Receipt({ hash }: { hash: string }) {
-  return (
-    <a
-      className="receipt"
-      href={explorer(hash)}
-      target="_blank"
-      rel="noreferrer"
-      title={hash}
-    >
-      {shorten(hash)} <ArrowUpRight size={14} />
-    </a>
-  );
-}
-export function Countdown({
+export function TimeLeft({
   job,
   now,
-  snapshot = false,
+  locale,
 }: {
-  job: Job;
+  job: Task;
   now: number;
-  snapshot?: boolean;
+  locale: Locale;
 }) {
-  const seconds = Math.max(0, job.until - now);
-  if (snapshot || job.status !== "Claimed")
-    return (
-      <span className="muted">
-        {job.status === "Claimed" || job.status === "Open"
-          ? job.ttl < 3600
-            ? job.ttl / 60 + " min"
-            : job.ttl / 3600 + " hours"
-          : "—"}
-      </span>
-    );
+  if (job.status === "Open")
+    return <span className="muted">{duration(job.ttl, locale)}</span>;
+  if (job.status !== "Claimed") return <span className="muted">—</span>;
+  const secs = Math.max(0, job.until - now);
   return (
-    <div className={"timer " + (seconds <= 60 ? "urgent" : "")}>
-      <span>
+    <div className={"timer " + (secs <= 60 ? "urgent" : "")}>
+      <span dir="ltr">
         <Clock3 size={13} />
-        {seconds ? clock(seconds) : "Expired"}
+        {countdown(secs, locale)}
       </span>
       <div>
-        <i style={{ width: (100 * seconds) / job.ttl + "%" }} />
+        <i style={{ width: (100 * secs) / job.ttl + "%" }} />
       </div>
     </div>
   );
 }
-export function Metrics({ data }: { data: Board }) {
-  const active = data.jobs.filter(
-    (j) => !["Paid", "Reclaimed"].includes(j.status),
-  );
-  const reclaimed = data.jobs.filter((j) => j.status === "Reclaimed");
-  const times = data.events.flatMap((e) => (e.ms ? [e.ms] : []));
-  const average = times.length
-    ? (times.reduce((a, b) => a + b, 0) / times.length / 1000).toFixed(1)
-    : "—";
-  const total = (list: Job[]) => amount(list.reduce((s, j) => s + j.amount, 0));
-  const cards = [
-    {
-      title: "Locked in escrow",
-      icon: LockKeyhole,
-      value: total(active),
-      unit: "XLM",
-      note: "Secured by Soroban",
-    },
-    {
-      title: "Active tasks",
-      icon: Layers,
-      value: active.length,
-      note:
-        active.filter((j) => j.status === "Submitted").length +
-        " awaiting review",
-    },
-    {
-      title: "Funds reclaimed",
-      icon: TimerReset,
-      value: total(reclaimed),
-      unit: "XLM",
-      note: reclaimed.length + " timed out",
-    },
-    {
-      title: "Avg. settlement",
-      icon: Zap,
-      value: average,
-      unit: times.length ? "sec" : "",
-      note: "Approval to credit",
-    },
-  ];
+export function Orbital() {
   return (
-    <section className="metrics">
-      {cards.map(({ title, icon: Icon, value, unit, note }, i) => (
-        <article key={title} className={"metric m" + i}>
-          {i === 0 && (
-            <svg
-              className="rings"
-              viewBox="0 0 200 150"
-              fill="none"
-              aria-hidden="true"
-            >
-              {Array.from({ length: 18 }, (_, n) => (
-                <ellipse
-                  key={n}
-                  cx="160"
-                  cy="90"
-                  rx={36 + n * 4.6}
-                  ry={92 + n * 3}
-                  stroke="currentColor"
-                  strokeWidth=".75"
-                  transform={"rotate(" + (24 + n * 1.9) + " 160 90)"}
-                />
-              ))}
-            </svg>
-          )}
-          <div>
-            <Icon size={17} />
-            {title}
+    <svg
+      className="orbital"
+      viewBox="0 0 500 245"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id="swoop" x1="0" x2="1" y1="1" y2="0">
+          <stop stopColor="#168b86" stopOpacity=".1" />
+          <stop offset=".35" stopColor="#55e4c0" />
+          <stop offset=".63" stopColor="#b2ffde" />
+          <stop offset="1" stopColor="#2abfbe" stopOpacity=".2" />
+        </linearGradient>
+        <radialGradient id="pearl" cx=".33" cy=".2" r=".85">
+          <stop stopColor="#ddffe8" />
+          <stop offset=".28" stopColor="#76f6c8" />
+          <stop offset=".67" stopColor="#14ae9c" />
+          <stop offset="1" stopColor="#096c71" />
+        </radialGradient>
+        <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse">
+          <circle r=".75" cx="2" cy="2" fill="#b2fffa" opacity=".35" />
+        </pattern>
+      </defs>
+      <rect width="500" height="245" fill="url(#dots)" />
+      <g transform="translate(316 120) rotate(-28)">
+        {Array.from({ length: 17 }, (_, i) => (
+          <ellipse
+            key={i}
+            rx={118 + i * 4}
+            ry={106 + i * 4}
+            stroke="#72dec8"
+            strokeWidth=".7"
+            opacity={0.35 - i * 0.018}
+          />
+        ))}
+        {Array.from({ length: 28 }, (_, i) => (
+          <ellipse
+            key={i}
+            rx={262 - i * 2}
+            ry={52 + i * 1.4}
+            transform={"rotate(" + (-6 + i * 0.42) + ")"}
+            stroke="url(#swoop)"
+            strokeWidth={i === 27 ? 2 : 0.8}
+            opacity={0.18 + i * 0.02}
+          />
+        ))}
+        <circle r="49" cy="-7" fill="url(#pearl)" />
+        <circle cx="-174" cy="42" r="10" fill="url(#pearl)" />
+        <circle cx="106" cy="-69" r="5" fill="#b3fdd9" />
+      </g>
+    </svg>
+  );
+}
+export function Metrics({
+  data,
+  t,
+  locale,
+  money,
+  hidden,
+  hide,
+}: {
+  data: Board;
+  t: Translate;
+  locale: Locale;
+  money: (n: number) => string;
+  hidden: boolean;
+  hide: () => void;
+}) {
+  const active = data.jobs.filter(
+    (j) => j.status !== "Paid" && j.status !== "Reclaimed",
+  );
+  const returned = data.events
+    .filter((e) => e.action === "cancel" || e.action === "reclaim")
+    .reduce(
+      (sum, e) => sum + (data.jobs.find((j) => j.id === e.id)?.amount || 0),
+      0,
+    );
+  const times = data.jobs
+    .map((j) => elapsed(j, data.events))
+    .filter((n): n is number => n !== null);
+  const seconds = times.length
+    ? duration(times.reduce((a, b) => a + b, 0) / times.length, locale)
+    : "—";
+  const worker = data.role === "worker";
+  const stats = worker
+    ? [
+        { icon: ShieldCheck, label: t("tier"), value: data.score ? 1 : 0 },
+        { icon: CheckCheck, label: t("credits"), value: data.score },
+        {
+          icon: Layers,
+          label: t("active"),
+          value: active.filter((j) => j.mine).length,
+        },
+      ]
+    : [
+        { icon: Layers, label: t("active"), value: active.length },
+        {
+          icon: TimerReset,
+          label: t("returned"),
+          value: money(returned),
+          unit: "XLM",
+        },
+        { icon: Zap, label: t("average"), value: seconds },
+      ];
+  return (
+    <section className="hero">
+      <Orbital />
+      <div className="heroMain">
+        <div className="heroLabel">
+          {worker ? <Wallet /> : <LockKeyhole />}
+          {t(worker ? "balance" : "escrow")}{" "}
+          <IconButton label={t(hidden ? "show" : "hide")} onClick={hide}>
+            {hidden ? <EyeOff /> : <Eye />}
+          </IconButton>
+        </div>
+        <strong dir="ltr">
+          {money(
+            worker
+              ? Math.round(data.balance * 1e7)
+              : active.reduce((s, j) => s + j.amount, 0),
+          )}{" "}
+          <small>XLM</small>
+        </strong>
+        <div className="heroSub">
+          <ShieldCheck />
+          {worker ? t("sponsored") : t("testnet")}
+        </div>
+      </div>
+      <div className="heroStats">
+        {stats.map(({ icon: Icon, label, value, unit }) => (
+          <div key={label}>
+            <span>
+              <Icon />
+              {label}
+            </span>
+            <b dir="auto">
+              {typeof value === "number" ? value.toLocaleString(locale) : value}{" "}
+              {unit && <small>{unit}</small>}
+            </b>
           </div>
-          <strong>
-            {value} <small>{unit}</small>
-          </strong>
-          <p>{note}</p>
-        </article>
-      ))}
+        ))}
+      </div>
     </section>
   );
 }
-export function Activity({
-  events,
-  open,
+const eventTypes: Record<string, Word> = {
+  create: "funded",
+  claim: "Claimed",
+  submit: "Submitted",
+  pay: "paid",
+  settle: "settle",
+  reserve: "reserve",
+  reopen: "Open",
+  cancel: "Reclaimed",
+  reclaim: "Reclaimed",
+};
+const eventIcons: Record<string, typeof Check> = {
+  create: LockKeyhole,
+  claim: UserRoundCheck,
+  submit: FileCheck2,
+  pay: Coins,
+  settle: CheckCheck,
+  reserve: Clock3,
+  reopen: RotateCcw,
+  cancel: ArrowDownLeft,
+  reclaim: ArrowDownLeft,
+};
+export function Events({
+  items,
+  t,
+  locale,
 }: {
-  events: Entry[];
-  open?: () => void;
+  items: Receipt[];
+  t: Translate;
+  locale: Locale;
 }) {
+  if (!items.length)
+    return (
+      <div className="empty compact">
+        <ReceiptText size={26} />
+        {t("noHistory")}
+      </div>
+    );
   return (
-    <div className="activity">
-      {events.map((e) => {
-        const Icon = e.label.includes("reclaim")
-          ? RotateCcw
-          : e.label.includes("funded")
-            ? LockKeyhole
-            : e.label.includes("payout")
-              ? CircleDollarSign
-              : e.label.includes("submitted")
-                ? CheckCheck
-                : e.label.includes("claimed")
-                  ? Layers
-                  : Check;
+    <div className="events">
+      {items.map((e) => {
+        const Icon = eventIcons[e.action] || Box;
         return (
-          <div key={e.hash} className="event">
-            <span
-              className={
-                "eventIcon " +
-                (Icon === RotateCcw
-                  ? "amber"
-                  : Icon === Check || Icon === CircleDollarSign
-                    ? "mint"
-                    : "")
-              }
-            >
-              <Icon size={15} />
+          <a
+            className="event"
+            key={e.hash}
+            href={explorer(e.hash)}
+            target="_blank"
+            rel="noreferrer"
+            title={e.hash}
+          >
+            <span className="symbol">
+              <Icon />
             </span>
             <div>
-              <b>{e.label}</b>
+              <b>{t(eventTypes[e.action])}</b>
               <small>
-                {tag(e.id)} <em>·</em> <Receipt hash={e.hash} />
+                <bdi>
+                  {tag(e.id)}
+                  {e.units > 1 ? " – " + tag(e.id + e.units - 1) : ""}
+                </bdi>{" "}
+                ·{" "}
+                {new Date(e.at).toLocaleString(locale, {
+                  dateStyle: "short",
+                  timeStyle: "short",
+                })}
               </small>
             </div>
-          </div>
+            <code dir="ltr">{short(e.hash)}</code>
+            <ArrowUpRight />
+          </a>
         );
       })}
-      {!events.length && <p>No transactions yet.</p>}
-      {open && (
-        <button className="textbtn" onClick={open}>
-          View all transactions <ChevronRight size={15} />
-        </button>
-      )}
     </div>
   );
 }
 export function Modal({
   title,
   close,
+  t,
   children,
-  drawer = false,
 }: {
   title: string;
+  t: Translate;
   close: () => void;
   children: ReactNode;
-  drawer?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -260,8 +349,8 @@ export function Modal({
   }, []);
   return (
     <dialog
+      aria-label={title}
       ref={dialog}
-      className={drawer ? "drawer" : ""}
       onCancel={close}
       onClick={(e) => {
         if (e.target === dialog.current) close();
@@ -270,33 +359,36 @@ export function Modal({
       <div>
         <div className="between">
           <h2>{title}</h2>
-          <button aria-label="Close" onClick={close} className="square">
-            <X size={18} />
-          </button>
+          <IconButton label={t("close")} onClick={close}>
+            <X />
+          </IconButton>
         </div>
         {children}
       </div>
     </dialog>
   );
 }
-export type Draft = {
-  name: string;
-  details: string;
-  units: number;
-  cents: number;
-  tier: number;
-  ttl: number;
-};
-export function Batch({ save }: { save: (d: Draft) => void }) {
-  const [units, setUnits] = useState(3),
-    [price, setPrice] = useState("25");
+export function Batch({
+  save,
+  t,
+  locale,
+  limit,
+}: {
+  save: (draft: Record<string, unknown>) => void;
+  t: Translate;
+  locale: Locale;
+  limit: number;
+}) {
+  const [units, setUnits] = useState(1),
+    [price, setPrice] = useState(""),
+    [name, setName] = useState("");
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
         save({
-          name: String(f.get("title")).trim(),
+          name: name.trim(),
           details: String(f.get("details")),
           units,
           cents: Math.round(Number(price) * 100),
@@ -306,38 +398,32 @@ export function Batch({ save }: { save: (d: Draft) => void }) {
       }}
     >
       <label>
-        Task title
+        {t("name")}
         <input
           required
-          name="title"
-          pattern=".*\S.*"
-          placeholder="e.g. Annotate product images"
-          maxLength={64}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={72}
         />
       </label>
       <label>
-        Delivery instructions
-        <textarea
-          name="details"
-          maxLength={700}
-          placeholder="What should each worker deliver?"
-          rows={3}
-        />
+        {t("details")}
+        <textarea name="details" maxLength={480} rows={3} />
       </label>
       <div className="pair">
         <label>
-          Microtasks
+          {t("units")}
           <input
             required
             type="number"
             min="1"
-            max="8"
+            max={Math.min(8, limit)}
             value={units || ""}
             onChange={(e) => setUnits(+e.target.value)}
           />
         </label>
         <label>
-          XLM per task
+          {t("price")}
           <input
             required
             type="number"
@@ -351,30 +437,42 @@ export function Batch({ save }: { save: (d: Draft) => void }) {
       </div>
       <div className="pair">
         <label>
-          Time after claim
-          <select name="ttl" defaultValue="3600">
-            <option value="60">60 sec · Demo</option>
-            <option value="3600">1 hour</option>
-            <option value="14400">4 hours</option>
-            <option value="86400">24 hours</option>
-            <option value="604800">7 days</option>
+          {t("deadline")}
+          <select name="ttl" defaultValue="86400">
+            {[60, 900, 3600, 14400, 86400, 604800].map((n) => (
+              <option value={n} key={n}>
+                {duration(n, locale)}
+              </option>
+            ))}
           </select>
         </label>
         <label>
-          Worker eligibility
+          {t("tier")}
           <select name="tier">
-            <option value="0">Tier 0 · Everyone</option>
-            <option value="1">Tier 1 · Proven</option>
+            {[0, 1].map((n) => (
+              <option value={n} key={n}>
+                {t("tier")} {n.toLocaleString(locale)}
+              </option>
+            ))}
           </select>
         </label>
       </div>
+      <div className="summary between">
+        {t("total")}
+        <b dir="ltr">
+          {(Number(price) * units).toLocaleString(locale, {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })}{" "}
+          XLM
+        </b>
+      </div>
       <p>
-        Testnet only. Titles and delivery links stay in this browser. Use public
-        sample data.
+        {t("testnet")} · {t("auto")}
       </p>
-      <button className="primary">
-        <LockKeyhole size={16} />
-        Lock {(Number(price) * units).toFixed(2)} XLM &amp; create
+      <button className="primary" disabled={!name.trim() || !price}>
+        <LockKeyhole />
+        {t("create")}
       </button>
     </form>
   );

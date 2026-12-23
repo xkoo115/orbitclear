@@ -26,7 +26,8 @@
     "start": "next start",
     "test": "tsx --test tests/*.test.ts",
     "deploy:contract": "tsx scripts/deploy.ts",
-    "proof": "tsx scripts/proof.ts"
+    "proof": "tsx scripts/proof.ts",
+    "smoke": "tsx scripts/smoke.ts"
   },
   "engines": {
     "node": ">=22.12"

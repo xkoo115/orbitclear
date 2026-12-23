@@ -20,9 +20,12 @@ export const addr = (key: string) => new Address(key).toScVal();
 export const u32 = (n: number) => val(n, { type: "u32" });
 export const digest = (text: string) =>
   createHash("sha256").update(text).digest();
-export const demoUrl = "https://stellar.org/learn";
+
 export const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 export type Job = {
+  brief: Uint8Array;
+  link: Uint8Array | null;
+  participant: string | null;
   id: number;
   status: "Open" | "Claimed" | "Submitted" | "Paying" | "Paid" | "Reclaimed";
   worker: string | null;
@@ -67,7 +70,7 @@ export function envelope(
         Operation.endSponsoringFutureReserves({ source: destination }),
       );
   const tx = builder
-    .addMemo(Memo.text("OrbitClear #" + id))
+    .addMemo(Memo.text("oc:pay:" + id))
     .addOperation(
       Operation.payment({
         destination,
@@ -96,8 +99,8 @@ export class Workspace {
   op(method: string, ...args: xdr.ScVal[]) {
     return escrow.call(method, addr(this.owner.publicKey()), ...args);
   }
-  write(method: string, ...args: xdr.ScVal[]) {
-    return send(this.owner, this.op(method, ...args));
+  write(method: string, id: number, ...args: xdr.ScVal[]) {
+    return send(this.owner, this.op(method, u32(id), ...args));
   }
   async view(method: string, ...args: xdr.ScVal[]) {
     const a = new Account(this.owner.publicKey(), "0");
@@ -111,9 +114,19 @@ export class Workspace {
     return scValToNative(r.result.retval);
   }
   async list(): Promise<Job[]> {
-    const rows = await this.view("list");
+    const count = Number(await this.view("size"));
+    const pages = await Promise.all(
+      Array.from({ length: Math.ceil(count / 8) }, (_, i) =>
+        this.view("list", u32(1 + i * 8)),
+      ),
+    );
+    const rows = pages.flat();
+    if (rows.length !== count) throw Error("conflict");
     return rows.map((j: any, i: number) => ({
       id: i + 1,
+      brief: j.brief,
+      link: j.link ?? null,
+      participant: j.participant ? hex(j.participant) : null,
       status: j.status[0],
       worker: j.worker ?? null,
       until: Number(j.until),
@@ -127,31 +140,42 @@ export class Workspace {
   score() {
     return this.view("score", addr(this.worker.publicKey()));
   }
-  create(units: number, amount: number, ttl: number, tier: number) {
-    return this.write(
-      "create",
-      u32(units),
-      val(BigInt(amount), { type: "i128" }),
-      val(BigInt(ttl), { type: "u64" }),
-      u32(tier),
+  create(
+    units: number,
+    amount: number,
+    ttl: number,
+    tier: number,
+    brief: Buffer,
+    first: number,
+  ) {
+    return send(
+      this.owner,
+      this.op(
+        "create",
+        u32(units),
+        val(BigInt(amount), { type: "i128" }),
+        val(BigInt(ttl), { type: "u64" }),
+        u32(tier),
+        val(brief),
+        u32(first),
+      ),
     );
   }
-  claim(id: number) {
-    return this.write("claim", u32(id), addr(this.worker.publicKey()));
+  claim(id: number, participant: string) {
+    return this.write(
+      "claim",
+      id,
+      addr(this.worker.publicKey()),
+      val(Buffer.from(participant, "hex")),
+    );
   }
-  submit(id: number, link: string) {
+  submit(id: number, url: string, encrypted: Buffer) {
     return this.write(
       "submit",
-      u32(id),
+      id,
       addr(this.worker.publicKey()),
-      val(digest(link)),
-    );
-  }
-  demo() {
-    return this.write(
-      "demo",
-      addr(this.worker.publicKey()),
-      val(digest(demoUrl)),
+      val(digest(url)),
+      val(encrypted),
     );
   }
   async pay(job: Job) {
@@ -185,7 +209,11 @@ export class Workspace {
       const expected = hex(outer.hash());
       if (!hash) {
         reservation = (
-          await this.write("reserve", u32(job.id), val(outer.hash()))
+          await send(
+            this.owner,
+            this.op("reserve", u32(job.id), val(outer.hash())),
+            seq - 1n,
+          )
         ).hash;
         hash = expected;
       }
@@ -203,7 +231,7 @@ export class Workspace {
       ) {
         const settlement = await this.write(
           "settle",
-          u32(job.id),
+          job.id,
           val(Buffer.from(hash, "hex")),
         );
         return { reservation, payout: hash, settlement: settlement.hash };
@@ -212,4 +240,69 @@ export class Workspace {
     }
     throw Error("Receipt pending");
   }
+}
+
+export type Receipt = {
+  id: number;
+  units: number;
+  action: string;
+  hash: string;
+  at: number;
+};
+export async function history(pub: string): Promise<Receipt[]> {
+  const items: Receipt[] = [];
+  let cursor = "";
+  for (let page = 0; page < 5; page++) {
+    const data = await horizon(
+      "accounts/" + pub + "/transactions?order=desc&limit=100" + cursor,
+    );
+    const list = data?._embedded?.records ?? [];
+    for (const row of list) {
+      if (!row.successful || row.source_account !== pub) continue;
+      const at = Date.parse(row.created_at),
+        hash = row.hash;
+      const m = /^oc:pay:(\d+)$/.exec(row.memo);
+      if (m && row.fee_bump_transaction) {
+        items.push({ action: "pay", id: Number(m[1]), hash, at, units: 1 });
+        continue;
+      }
+      const tx = TransactionBuilder.fromXDR(
+        row.envelope_xdr,
+        networkPassphrase,
+      );
+      const op = tx.operations[0];
+      if (
+        op?.type !== "invokeHostFunction" ||
+        op.func.type !== "hostFunctionTypeInvokeContract"
+      )
+        continue;
+      const call = op.func.value;
+      if (
+        Address.fromScAddress(call.contractAddress).toString() !==
+        deployment.contract
+      )
+        continue;
+      const action = Buffer.from(call.functionName.bytes).toString();
+      if (
+        ![
+          "create",
+          "claim",
+          "submit",
+          "reserve",
+          "settle",
+          "reopen",
+          "reclaim",
+          "cancel",
+        ].includes(action)
+      )
+        continue;
+      const id = Number(scValToNative(call.args[action === "create" ? 6 : 1]));
+      const units =
+        action === "create" ? Number(scValToNative(call.args[1])) : 1;
+      items.push({ id, units, action, hash, at });
+    }
+    if (list.length < 100) break;
+    cursor = "&cursor=" + list[list.length - 1].paging_token;
+  }
+  return items;
 }

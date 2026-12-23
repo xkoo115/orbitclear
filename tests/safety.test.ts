@@ -47,3 +47,41 @@ test("fresh worker signs sponsorship and retries produce the same fee bump", () 
     ["payment"],
   );
 });
+
+import { access, invite, seal, open } from "../lib/access";
+import { locales, words, translator, duration } from "../lib/i18n";
+import { randomBytes } from "node:crypto";
+test("grants are signed for one role and workspace", () => {
+  const sid = randomBytes(32).toString("hex");
+  const owner = access(sid, "");
+  const grant = invite(owner.workspace, "worker");
+  assert.throws(() => access(sid, grant));
+  assert.throws(() => access("second", grant.replace("worker", "auditor")));
+  assert.throws(() => access("second", grant + "x"));
+  const w = access("second", grant);
+  assert.equal(w.role, "worker");
+  assert.equal(w.workspace, owner.workspace);
+  assert.notEqual(w.participant, owner.participant);
+  assert.equal(
+    access("third", invite(owner.workspace, "auditor")).role,
+    "auditor",
+  );
+});
+test("encrypted metadata is bound to a workspace and purpose", () => {
+  const v = seal("space", "delivery:1", "https://stellar.org/");
+  assert.equal(open("space", "delivery:1", v), "https://stellar.org/");
+  assert.throws(() => open("space", "delivery:2", v));
+  assert.throws(() => open("other", "delivery:1", v));
+});
+test("every language covers all actions, states and errors", () => {
+  assert.equal(locales[0], "en");
+  assert.equal(locales.length, 12);
+  for (const strings of Object.values(words)) {
+    assert.equal(strings.length, locales.length);
+    assert.ok(strings.every((s) => s.trim().length));
+  }
+  for (const locale of locales) {
+    assert.ok(translator(locale)("create"));
+    assert.ok(duration(60, locale));
+  }
+});

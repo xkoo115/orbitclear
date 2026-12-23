@@ -28,8 +28,14 @@ export async function fund(k: Keypair) {
   }
   throw Error("Funding pending");
 }
-export async function send(k: Keypair, op: xdr.Operation) {
+export async function send(
+  k: Keypair,
+  op: xdr.Operation,
+  expectedSeq?: bigint,
+) {
   const a = await chain.getAccount(k.publicKey());
+  if (expectedSeq !== undefined && expectedSeq !== BigInt(a.sequenceNumber()))
+    throw Error("conflict");
   const raw = new TransactionBuilder(a, { fee: "10000", networkPassphrase })
     .addOperation(op)
     .setTimeout(180)

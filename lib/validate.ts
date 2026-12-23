@@ -6,6 +6,7 @@ export function numberIn(v: unknown, min: number, max: number) {
 export function link(v: unknown) {
   if (typeof v !== "string" || v.length > 800 || !/^https:\/\//.test(v))
     throw Error("Use an HTTPS link");
+  if (!URL.canParse(v)) throw Error("Use an HTTPS link");
   const url = new URL(v);
   if (url.username || url.password) throw Error("Use a public link");
   return v;

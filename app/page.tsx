@@ -1,819 +1,878 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
 import {
-  Activity as Pulse,
+  Activity,
   ArrowUpRight,
+  ArrowUpFromLine,
   BriefcaseBusiness,
+  Check,
+  ChevronDown,
   ChevronRight,
-  ChevronUp,
-  CircleHelp,
+  CircleAlert,
   ExternalLink,
-  Eye,
-  EyeOff,
-  Filter,
+  FileCheck2,
+  FilePlus2,
+  Globe2,
+  Layers,
+  LayoutDashboard,
+  Link2,
   LoaderCircle,
   LockKeyhole,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldCheck,
+  TimerReset,
   UserRound,
-  Wallet,
+  UserRoundPlus,
   X,
   Zap,
 } from "lucide-react";
-import type { Job } from "../lib/ledger";
 import {
   Board,
-  Meta,
-  amount,
+  Task,
+  belongs,
   explorer,
-  preview,
-  sample,
-  shorten,
+  short,
   tag,
 } from "../lib/presentation";
 import {
   Badge,
   Batch,
-  Countdown,
-  Activity,
+  CopyButton,
+  Events,
+  IconButton,
   Metrics,
-  Glyph,
   Modal,
-  labels,
-  type Draft,
+  TimeLeft,
 } from "./components";
+import {
+  languages,
+  locales,
+  translator,
+  duration,
+  type Locale,
+  type Word,
+} from "../lib/i18n";
 import deployment from "../lib/deployment.json";
-import proof from "../lib/proof.json";
-const roles = ["Client", "Worker", "Auditor"] as const;
-const icons = [BriefcaseBusiness, UserRound, ShieldCheck];
-const order = ["Paying", "Submitted", "Claimed", "Open", "Paid", "Reclaimed"];
-const copy: Record<string, string> = {
-  demo: "Funding 3 tasks on Testnet",
-  create: "Locking XLM in escrow",
-  claim: "Claiming task",
-  submit: "Recording delivery",
-  pay: "Reserving, paying and issuing credit",
-  reclaim: "Returning escrow to client",
-  reopen: "Funding task again",
-  refresh: "Syncing with Stellar",
-};
-const storage = "orbitclear-" + deployment.contract;
+const statuses = [
+  "Paying",
+  "Submitted",
+  "Claimed",
+  "Open",
+  "Paid",
+  "Reclaimed",
+] as const;
 const seconds = () => Math.floor(Date.now() / 1000);
+const storage = "orbit:" + deployment.contract;
+const tabs = { tasks: LayoutDashboard, activity: Activity, audit: ShieldCheck };
+type Tab = keyof typeof tabs;
+const messages: Word[] = [
+  "network",
+  "denied",
+  "invalidInvite",
+  "ownInvite",
+  "invalid",
+  "locked",
+  "full",
+  "conflict",
+  "pending",
+];
 export default function Home() {
-  const [data, setData] = useState<Board>(preview),
-    [role, setRole] = useState<(typeof roles)[number]>("Client");
-  const [busy, setBusy] = useState(""),
-    [error, setError] = useState(""),
+  const [data, setData] = useState<Board>(),
+    [locale, setLocale] = useState<Locale>("en");
+  const [busy, setBusy] = useState("refresh"),
+    [error, setError] = useState<Word>(),
     [modal, setModal] = useState(""),
     [now, setNow] = useState(0);
-  const [reveal, setReveal] = useState(false),
+  const [hidden, setHidden] = useState(false),
     [query, setQuery] = useState(""),
-    [filter, setFilter] = useState("All"),
-    [notice, setNotice] = useState("");
-  const gate = useRef(false),
-    last = useRef(0);
-  const client = role === "Client",
-    worker = role === "Worker",
-    audit = role === "Auditor",
-    snapshot = data.owner === preview.owner;
+    [filter, setFilter] = useState<Word>("all"),
+    [notice, setNotice] = useState(false),
+    [tab, setTab] = useState<Tab>("tasks");
+  const [accessLink, setAccessLink] = useState(""),
+    [synced, setSynced] = useState(0);
+  const token = useRef(""),
+    gate = useRef(false),
+    last = useRef(0),
+    languageMenu = useRef<HTMLDetailsElement>(null);
+  const t = translator(locale);
+  const client = data?.role === "client",
+    worker = data?.role === "worker",
+    audit = data?.role === "auditor" || tab === "audit";
   const close = () => setModal("");
-  const meta = (job: Job): Meta =>
-    data.meta[job.id] || {
-      name: "Microtask " + tag(job.id),
-      kind: 6,
-      source: "",
-    };
-  const chosen = data.jobs.find((j) => String(j.id) === modal);
-  const visible = data.jobs
+  const jobs = data?.jobs ?? [];
+  const chosen = jobs.find((j) => String(j.id) === modal);
+  const visible = jobs
     .filter(
       (j) =>
-        (filter === "All" || filter === j.status) &&
-        (meta(j).name + " " + tag(j.id))
-          .toLowerCase()
-          .includes(query.toLowerCase()),
+        (filter === "all" ||
+          (filter === "mine" && j.mine) ||
+          filter === j.status) &&
+        (j.name + " " + tag(j.id))
+          .toLocaleLowerCase(locale)
+          .includes(query.trim().toLocaleLowerCase(locale)),
     )
     .sort(
       (a, b) =>
-        order.indexOf(a.status) - order.indexOf(b.status) || b.id - a.id,
+        statuses.indexOf(a.status) - statuses.indexOf(b.status) || b.id - a.id,
     );
+  const money = (n: number) =>
+    hidden
+      ? "••••"
+      : (n / 1e7).toLocaleString(locale, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        });
+  function changeTab(next: Tab) {
+    setTab(next);
+    setQuery("");
+    setFilter("all");
+    setHidden(next === "audit" || data?.role === "auditor");
+  }
   async function run(
     action: string,
-    id = 0,
-    draft?: Draft,
-    url?: string,
-    idx = data.index,
-    prior = data,
+    fields: Record<string, unknown> = {},
+    quiet = false,
   ) {
-    if (gate.current) return;
+    if (gate.current) {
+      if (!quiet) setError("conflict");
+      return;
+    }
     gate.current = true;
-    setBusy(action);
-    setError("");
-    setNotice("");
-    close();
+    if (!quiet) {
+      setBusy(action);
+      setNotice(false);
+      setError(undefined);
+      close();
+    }
     try {
-      const response = await fetch("/api/orbit", {
+      const r = await fetch("/api/orbit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          id,
-          index: idx,
-          url,
-          units: draft?.units,
-          cents: draft?.cents,
-          tier: draft?.tier,
-          ttl: draft?.ttl,
-        }),
+        body: JSON.stringify({ action, token: token.current, ...fields }),
       });
-      const r = await response.json();
-      if (!response.ok) throw Error(r.error);
-      const same = r.owner === prior.owner;
-      const info: Record<number, Meta> = same ? { ...prior.meta } : {};
-      const first = r.first;
-      if (action === "demo")
-        for (let i = 0; i < 3; i++)
-          info[first + i] = sample(i, r.events[0].hash, idx);
-      if (draft)
-        for (let i = 0; i < draft.units; i++)
-          info[first + i] = {
-            name:
-              draft.name +
-              (draft.units > 1 ? " · " + (i + 1) + "/" + draft.units : ""),
-            details: draft.details,
-            source: r.events[0].hash,
-            kind: 6,
-          };
-      if (id && info[id])
-        info[id] = {
-          ...info[id],
-          source: r.events.at(-1).hash,
-          ...(url ? { url } : {}),
-          ...(action === "claim" ? { person: idx } : {}),
-        };
-      const next: Board = {
-        ...r,
-        meta: info,
-        events: [...r.events.reverse(), ...(same ? prior.events : [])],
-        people: Math.max(idx + 1, same ? prior.people : 1),
-      };
-      setData(next);
-      localStorage.setItem(storage, JSON.stringify(next));
-      if (action !== "refresh") {
-        setFilter("All");
-        setQuery("");
-        setNotice(
-          action === "demo"
-            ? "Review the first delivery, then check Tier 1 in Worker. The 60-second task reclaims automatically."
-            : action === "pay"
-              ? "Payment confirmed. Worker credit increased by one."
-              : r.events[0].label + " on Stellar Testnet.",
-        );
+      const result = await r.json();
+      if (!r.ok) {
+        if (!quiet || r.status >= 400)
+          setError(messages.includes(result.error) ? result.error : "network");
+        return;
       }
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "Connection interrupted. Refresh to check the ledger.",
-      );
+      if (action === "invite") {
+        setAccessLink(window.location.origin + "/#join=" + result.token);
+        setModal(String(fields.role));
+        return;
+      }
+      if (result.role === "auditor" && !data) setHidden(true);
+      setSynced(Date.now());
+      setData(result);
+      if (action !== "refresh" && !quiet) {
+        setQuery("");
+        setFilter("all");
+        setNotice(true);
+      }
+    } catch {
+      setError("network");
     } finally {
       gate.current = false;
       setBusy("");
     }
   }
   useEffect(() => {
-    setNow(seconds());
-    try {
-      const saved = localStorage.getItem(storage);
-      if (saved) {
-        const board: Board = JSON.parse(saved);
-        setData(board);
-        void run("refresh", 0, undefined, undefined, board.index, board);
-      }
-    } catch {
-      setError("Unable to restore browser data.");
+    const saved = localStorage.getItem("orbit.locale") as Locale;
+    if (locales.includes(saved)) setLocale(saved);
+    if (location.hash.startsWith("#join=")) {
+      sessionStorage.setItem(storage, location.hash.slice(6));
+      history.replaceState(null, "", "/");
     }
+    token.current = sessionStorage.getItem(storage) || "";
+    setNow(seconds());
+    void run("refresh");
     const interval = setInterval(() => setNow(seconds()), 1000);
-    return () => clearInterval(interval);
-    // Restore this browser's metadata once. Ledger state always comes from the API.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const away = (e: MouseEvent) => {
+      if (
+        languageMenu.current &&
+        !languageMenu.current.contains(e.target as Node)
+      )
+        languageMenu.current.open = false;
+    };
+    document.addEventListener("click", away);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("click", away);
+    };
   }, []);
   useEffect(() => {
-    if (
-      snapshot ||
-      busy ||
-      !now ||
-      now < last.current + 12 ||
-      data.jobs.some((j) => j.status === "Paying")
-    )
-      return;
-    const expired = data.jobs.find(
+    document.documentElement.lang = locale;
+    document.documentElement.dir = locale === "ar" ? "rtl" : "ltr";
+  }, [locale]);
+  useEffect(() => {
+    if (!data || !now || busy || now < last.current + 12) return;
+    const expired = jobs.find(
       (j) => j.status === "Claimed" && j.until + 2 <= now,
     );
-    if (expired) {
+    if (
+      expired &&
+      data.role !== "auditor" &&
+      !jobs.some((j) => j.status === "Paying")
+    ) {
       last.current = now;
-      void run("reclaim", expired.id);
+      void run("reclaim", { id: expired.id }, true);
+      return;
     }
-  });
-  function switchRole(r: (typeof roles)[number]) {
-    setRole(r);
-    setFilter("All");
-    setQuery("");
-    setReveal(false);
-    close();
-  }
-  const start = (
-    <button className="primary" onClick={() => run("demo")}>
-      <Zap size={16} />
-      Load guided demo
+    if (
+      !document.hidden &&
+      !modal &&
+      now * 1000 - synced > 30000 &&
+      (jobs.length || !client)
+    ) {
+      last.current = now;
+      void run("refresh", {}, true);
+    }
+  }, [now]);
+  const resetHome = () => {
+    sessionStorage.removeItem(storage);
+    window.location.reload();
+  };
+  const create = (
+    <button
+      className="primary"
+      onClick={() => setModal("batch")}
+      disabled={!data || jobs.length >= 40}
+    >
+      <Plus />
+      {t("new")}
     </button>
   );
-  const price = (job: Job) => (audit && !reveal ? "••••" : amount(job.amount));
-  const receipt = (j: Job) => j.payout || meta(j).source;
-  function controls(j: Job) {
-    if (snapshot)
-      return (
-        <div className="stack">
-          <p>
-            This receipt belongs to the recorded demo. Start your own Testnet
-            workspace to take action.
-          </p>
-          {start}
-        </div>
-      );
+  const openInvite = (role: string) => run("invite", { role });
+  const renderLinks = (
+    <div className="invites">
+      {(["worker", "auditor"] as const).map((r) => (
+        <button key={r} onClick={() => openInvite(r)}>
+          <span className={"symbol " + r}>
+            {r === "worker" ? <UserRound /> : <ShieldCheck />}
+          </span>
+          <span>
+            <b>{t(r)}</b>
+            <small>{t(r === "worker" ? "workerHint" : "auditHint")}</small>
+          </span>
+          <Link2 />
+        </button>
+      ))}
+    </div>
+  );
+  const accountId = data?.worker || data?.owner;
+  const who = accountId && (
+    <div className="stack">
+      {[...new Set([accountId, data?.owner, deployment.contract])].map(
+        (id) =>
+          id && (
+            <div className="address" key={id}>
+              <span>
+                {t(
+                  id === deployment.contract
+                    ? "contract"
+                    : id === data?.owner
+                      ? "client"
+                      : "worker",
+                )}
+              </span>
+              <code dir="ltr">{id}</code>
+              <div className="row">
+                <CopyButton value={id} t={t} />
+                <a
+                  href={explorer(
+                    id,
+                    id === deployment.contract ? "contract" : "account",
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={t("explorer")}
+                  aria-label={t("explorer")}
+                >
+                  <ArrowUpRight />
+                </a>
+              </div>
+            </div>
+          ),
+      )}
+      <p>{t("security")}</p>
+      {token.current && (
+        <button className="secondary" onClick={resetHome}>
+          <LayoutDashboard />
+          {t("workspace")}
+        </button>
+      )}
+    </div>
+  );
+  function controls(j: Task) {
+    if (audit) return null;
+    const id = j.id;
     if (j.status === "Claimed" && now >= j.until)
       return (
-        <button className="primary" onClick={() => run("reclaim", j.id)}>
-          Trigger auto-reclaim
+        <button className="primary" onClick={() => run("reclaim", { id })}>
+          <TimerReset />
+          {t("reclaim")}
         </button>
       );
     if (client) {
-      if (["Submitted", "Paying"].includes(j.status))
+      if (j.status === "Submitted" || j.status === "Paying")
         return (
-          <button
-            className="primary"
-            onClick={() =>
-              run("pay", j.id, undefined, undefined, meta(j).person ?? 0)
-            }
-          >
-            <Zap size={16} />
-            {j.status === "Paying"
-              ? "Resume payout"
-              : "Approve & sponsored payout"}
+          <button className="primary" onClick={() => run("pay", { id })}>
+            <Zap />
+            {t(j.status === "Paying" ? "resume" : "pay")} ·{" "}
+            <bdi>{(j.amount / 1e7).toLocaleString(locale)} XLM</bdi>
           </button>
         );
       if (j.status === "Reclaimed")
         return (
-          <button className="primary" onClick={() => run("reopen", j.id)}>
-            Reopen &amp; lock {amount(j.amount)} XLM
+          <button className="primary" onClick={() => run("reopen", { id })}>
+            <RotateCcw />
+            {t("reopen")}
           </button>
         );
-      if (j.status === "Open" || j.status === "Claimed")
+      if (j.status === "Open")
         return (
-          <button className="secondary" onClick={() => switchRole("Worker")}>
-            Go to Worker <ChevronRight size={16} />
-          </button>
+          <>
+            <button className="primary" onClick={() => openInvite("worker")}>
+              <UserRoundPlus />
+              {t("invite")} · {t("worker")}
+            </button>
+            <button className="secondary" onClick={() => run("cancel", { id })}>
+              {t("cancel")}
+            </button>
+          </>
         );
     }
-    if (worker) {
+    if (worker && data) {
       if (j.status === "Open")
         return (
           <button
             className="primary"
             disabled={data.score < j.tier}
-            onClick={() => run("claim", j.id)}
+            onClick={() => run("claim", { id })}
           >
-            {data.score < j.tier
-              ? "Complete one task to unlock"
-              : "Claim task · No deposit"}
+            {data.score < j.tier ? <LockKeyhole /> : <Check />}
+            {t(data.score < j.tier ? "locked" : "claim")}
           </button>
         );
-      if (j.status === "Claimed" && j.worker === data.worker)
+      if (j.status === "Claimed" && j.mine)
         return (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void run(
-                "submit",
-                j.id,
-                undefined,
-                String(new FormData(e.currentTarget).get("url")),
-              );
+              void run("submit", {
+                id,
+                url: String(new FormData(e.currentTarget).get("url")),
+              });
             }}
           >
             <label>
-              Public delivery link
+              {t("delivery")}
               <input
                 required
                 type="url"
                 pattern="https://.+"
                 name="url"
-                placeholder="https://…"
+                dir="ltr"
+                placeholder="https://"
                 maxLength={800}
               />
             </label>
-            <p>Only the URL digest is recorded on-chain.</p>
-            <button className="primary">Submit delivery</button>
+            <button className="primary">
+              <ArrowUpFromLine />
+              {t("submit")}
+            </button>
           </form>
-        );
-      if (j.status === "Submitted")
-        return (
-          <button className="secondary" onClick={() => switchRole("Client")}>
-            Review as client <ChevronRight size={16} />
-          </button>
         );
     }
   }
-  const indicators = (
-    <span className="network">
-      <i />
-      Stellar Testnet
-    </span>
-  );
+  const heading =
+    tab === "activity"
+      ? "activity"
+      : audit
+        ? "audit"
+        : worker
+          ? "market"
+          : "title";
   return (
     <>
       <header>
         <div className="wrap nav">
-          <div className="brand">
-            <img src="/logo.svg" width="36" height="36" alt="" />
+          <button className="brand" onClick={() => changeTab("tasks")}>
+            <img src="/logo.svg" width="43" height="43" alt="" />
             OrbitClear
-          </div>
-          <nav aria-label="Select role">
-            {roles.map((r, i) => {
-              const Icon = icons[i];
-              return (
-                <button
-                  key={r}
-                  aria-pressed={role === r}
-                  onClick={() => switchRole(r)}
-                >
-                  <Icon size={16} />
-                  {r}
-                </button>
-              );
-            })}
+          </button>
+          <nav aria-label={t("workspace")}>
+            {(Object.keys(tabs) as Tab[])
+              .filter((k) => k !== "audit" || client)
+              .map((k) => {
+                const Icon = tabs[k];
+                return (
+                  <button
+                    key={k}
+                    aria-pressed={tab === k}
+                    onClick={() => changeTab(k)}
+                  >
+                    <Icon />
+                    {t(k === "tasks" && data?.role === "auditor" ? "audit" : k)}
+                  </button>
+                );
+              })}
           </nav>
           <div className="navright">
-            {indicators}
-            <button onClick={() => setModal("help")} aria-label="How it works">
-              <CircleHelp size={20} />
+            <a
+              className="network"
+              target="_blank"
+              rel="noreferrer"
+              href={explorer(deployment.contract, "contract")}
+              title={t("testnet")}
+            >
+              <i />
+              Stellar Testnet
+            </a>
+            <details
+              ref={languageMenu}
+              className="languages"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") e.currentTarget.open = false;
+              }}
+            >
+              <summary aria-label={t("language")} title={t("language")}>
+                <Globe2 />
+                <span>{languages[locale]}</span>
+                <ChevronDown size={13} />
+              </summary>
+              <div>
+                {locales.map((l) => (
+                  <button
+                    key={l}
+                    lang={l}
+                    onClick={() => {
+                      setLocale(l);
+                      localStorage.setItem("orbit.locale", l);
+                      languageMenu.current!.open = false;
+                    }}
+                  >
+                    {languages[l]}
+                    {l === locale && <Check />}
+                  </button>
+                ))}
+              </div>
+            </details>
+            <button
+              className="profile"
+              title={t("account")}
+              aria-label={t("account")}
+              onClick={() => setModal("account")}
+              disabled={!data}
+            >
+              {worker ? (
+                <UserRound />
+              ) : data?.role === "auditor" ? (
+                <ShieldCheck />
+              ) : (
+                <BriefcaseBusiness />
+              )}
+              <span>{data ? t(data.role) : "…"}</span>
             </button>
           </div>
         </div>
       </header>
       <main className="wrap">
         <div className="heading between">
-          <div>
-            <h1>
-              {client
-                ? "Client dashboard"
-                : worker
-                  ? "Worker portal"
-                  : "Audit overview"}
-            </h1>
-            <p>
-              {snapshot
-                ? "Recorded Testnet workspace · Ledger " +
-                  proof.ledger.toLocaleString("en-US")
-                : client
-                  ? "Manage task batches, escrow and sponsored payouts."
-                  : worker
-                    ? "Claim a task and get paid without a funded wallet."
-                    : "Inspect escrow movements and verify receipts on Stellar."}
-            </p>
-          </div>
-          <div className="actions">
-            {!snapshot && (
-              <button
-                className="square secondary"
-                aria-label="Refresh ledger"
-                onClick={() => run("refresh")}
-              >
-                <RefreshCw size={16} />
-              </button>
-            )}
-            {audit ? (
-              <button className="secondary" onClick={() => setReveal(!reveal)}>
-                {reveal ? <EyeOff size={16} /> : <Eye size={16} />}
-                {reveal ? "Mask amounts" : "Reveal with auditor key"}
-              </button>
-            ) : (
-              <button
-                className={client ? "secondary" : "primary"}
-                onClick={() => run("demo")}
-              >
-                <Zap size={16} className={client ? "violet" : ""} />
-                Load guided demo
-              </button>
-            )}
-            {client && (
-              <button className="primary" onClick={() => setModal("batch")}>
-                <Plus size={18} />
-                New batch
-              </button>
+          <h1>{t(heading)}</h1>
+          <div className="row">
+            <IconButton
+              className="secondary"
+              label={t("refresh")}
+              onClick={() => run("refresh")}
+              disabled={!!busy}
+            >
+              <RefreshCw className={busy === "refresh" ? "spin" : ""} />
+            </IconButton>
+            {client && !audit && (
+              <>
+                <button
+                  className="secondary invite"
+                  title={t("invite")}
+                  aria-label={t("invite")}
+                  onClick={() => setModal("invite")}
+                >
+                  <UserRoundPlus />
+                  <span>{t("invite")}</span>
+                </button>
+                {create}
+              </>
             )}
           </div>
         </div>
         {(error || notice) && (
-          <div
-            role="status"
-            className={"notice between " + (error ? "error" : "")}
-          >
-            <span>{error || notice}</span>
-            <button
-              aria-label="Dismiss"
+          <div className={"notice " + (error ? "error" : "")} role="status">
+            {error ? <CircleAlert /> : <Check />}
+            <span>{t(error || "confirmed")}</span>
+            {(error === "invalidInvite" || error === "ownInvite") && (
+              <button onClick={resetHome}>{t("workspace")}</button>
+            )}
+            <IconButton
+              label={t("close")}
               onClick={() => {
-                setError("");
-                setNotice("");
+                setError(undefined);
+                setNotice(false);
               }}
             >
-              <X size={16} />
-            </button>
+              <X />
+            </IconButton>
           </div>
         )}
-        {client && <Metrics data={data} />}
-        {worker && (
-          <div className="wallet panel">
-            <div>
-              <p>
-                <Wallet size={16} />
-                Wallet balance
-              </p>
-              <h2>{data.balance.toFixed(2)} XLM</h2>
-              <span>Gas sponsored by client</span>
+        {!data ? (
+          <div className="panel empty">
+            {busy ? (
+              <>
+                <LoaderCircle className="spin" />
+                {t("loading")}
+              </>
+            ) : (
+              <button className="secondary" onClick={() => run("refresh")}>
+                <RefreshCw />
+                {t("refresh")}
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            {tab !== "activity" && (
+              <Metrics
+                data={data}
+                locale={locale}
+                t={t}
+                money={money}
+                hidden={hidden}
+                hide={() => setHidden(!hidden)}
+              />
+            )}
+            <div className="columns">
+              <section className="panel board">
+                {tab === "activity" ? (
+                  <>
+                    <div className="toolbar">
+                      <h2>
+                        {t("activity")}{" "}
+                        <small>
+                          {data.events.length.toLocaleString(locale)}
+                        </small>
+                      </h2>
+                    </div>
+                    <Events items={data.events} t={t} locale={locale} />
+                  </>
+                ) : (
+                  <>
+                    <div className="toolbar between">
+                      <h2>
+                        {t("tasks")}{" "}
+                        <small>{jobs.length.toLocaleString(locale)}</small>
+                      </h2>
+                      <div className="row filterbar">
+                        <label className="search">
+                          <Search />
+                          <input
+                            aria-label={t("search")}
+                            placeholder={t("search")}
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                          />
+                        </label>
+                        <select
+                          aria-label={t("status")}
+                          value={filter}
+                          onChange={(e) => setFilter(e.target.value as Word)}
+                        >
+                          <option value="all">{t("all")}</option>
+                          {worker && <option value="mine">{t("mine")}</option>}
+                          {statuses.map((s) => (
+                            <option key={s} value={s}>
+                              {t(s)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    {visible.length ? (
+                      <div className="scroll">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>{t("task")}</th>
+                              <th>{t("status")}</th>
+                              <th>{t("reward")}</th>
+                              <th>{t(audit ? "activity" : "time")}</th>
+                              <th />
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {visible.map((j) => {
+                              const receipt =
+                                j.payout ||
+                                data.events.find((e) => belongs(j.id, e))?.hash;
+                              return (
+                                <tr
+                                  key={j.id}
+                                  onClick={() => setModal(String(j.id))}
+                                >
+                                  <td>
+                                    <button className="task" title={j.name}>
+                                      <span className="symbol">
+                                        {j.status === "Submitted" ? (
+                                          <FileCheck2 />
+                                        ) : worker && j.tier > data.score ? (
+                                          <LockKeyhole />
+                                        ) : (
+                                          <Layers />
+                                        )}
+                                      </span>
+                                      <span>
+                                        <b dir="auto">{j.name}</b>
+                                        <small>
+                                          <bdi>{tag(j.id)}</bdi> · {t("tier")}{" "}
+                                          {j.tier.toLocaleString(locale)}
+                                        </small>
+                                      </span>
+                                    </button>
+                                  </td>
+                                  <td>
+                                    <Badge job={j} t={t} />
+                                  </td>
+                                  <td className="money" dir="ltr">
+                                    {money(j.amount)} <small>XLM</small>
+                                  </td>
+                                  <td>
+                                    {audit && receipt ? (
+                                      <a
+                                        href={explorer(receipt)}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <code dir="ltr">{short(receipt)}</code>
+                                        <ArrowUpRight />
+                                      </a>
+                                    ) : (
+                                      <TimeLeft
+                                        job={j}
+                                        now={now}
+                                        locale={locale}
+                                      />
+                                    )}
+                                  </td>
+                                  <td>
+                                    <ChevronRight className="arrow" />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <div className="empty">
+                        <div className="emptyMark">
+                          <div />
+                          <div />
+                          <span>
+                            {jobs.length ? <Search /> : <FilePlus2 />}
+                          </span>
+                        </div>
+                        <h3>{t(jobs.length ? "noResults" : "empty")}</h3>
+                        {jobs.length ? (
+                          <button
+                            className="secondary"
+                            onClick={() => {
+                              setFilter("all");
+                              setQuery("");
+                            }}
+                          >
+                            {t("all")}
+                          </button>
+                        ) : client && !audit ? (
+                          <>
+                            <p>{t("start")}</p>
+                            {create}
+                          </>
+                        ) : (
+                          <IconButton
+                            label={t("refresh")}
+                            onClick={() => run("refresh")}
+                          >
+                            <RefreshCw />
+                          </IconButton>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+              <aside>
+                {client && !audit && (
+                  <section className="panel">
+                    <h2>{t("access")}</h2>
+                    {renderLinks}
+                  </section>
+                )}
+                <section className="panel">
+                  <h2>{t("account")}</h2>
+                  <div className="summaryRows">
+                    {[
+                      [data.role, accountId],
+                      [
+                        client ? "contract" : "client",
+                        client ? deployment.contract : data.owner,
+                      ],
+                    ].map(
+                      ([k, id]) =>
+                        id && (
+                          <div key={id} className="between">
+                            <span>{t(k as Word)}</span>
+                            <div className="row">
+                              <code dir="ltr">{short(id)}</code>
+                              <CopyButton value={id} t={t} />
+                            </div>
+                          </div>
+                        ),
+                    )}
+                  </div>
+                  {worker && <p>{t(data.score ? "sponsored" : "locked")}</p>}
+                  {audit && <p>{t("auditHint")}</p>}
+                  <a
+                    className="explorer"
+                    href={explorer(deployment.contract, "contract")}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t("explorer")}
+                    <ArrowUpRight />
+                  </a>
+                </section>
+              </aside>
             </div>
-            <div>
-              <p>
-                <ShieldCheck size={16} />
-                Reputation · {data.score} credits
-              </p>
-              <h2>Tier {data.score ? 1 : 0}</h2>
+            {tab !== "activity" && !!data.events.length && (
+              <details className="panel log">
+                <summary>
+                  <Activity />
+                  {t("activity")}{" "}
+                  <small>{data.events.length.toLocaleString(locale)}</small>
+                  <ChevronDown />
+                </summary>
+                <Events t={t} locale={locale} items={data.events} />
+              </details>
+            )}
+            <footer>
               <span>
-                {data.score
-                  ? "Premium tasks unlocked"
-                  : "One payout unlocks Tier 1"}
+                <i />
+                Stellar Testnet
               </span>
-            </div>
-            <div>
-              <p>
-                <UserRound size={16} />
-                Temporary identity
-              </p>
+              <span>{audit ? t("auditHint") : t("auto")}</span>
               <a
-                href={explorer(data.worker, "account")}
+                href="https://github.com/xkoo115/orbitclear"
                 target="_blank"
                 rel="noreferrer"
               >
-                {shorten(data.worker)} ↗
+                GitHub <ArrowUpRight />
               </a>
-              {snapshot ? (
-                <span>Recorded worker</span>
-              ) : (
-                <select
-                  aria-label="Worker identity"
-                  value={data.index}
-                  onChange={(e) =>
-                    run("refresh", 0, undefined, undefined, +e.target.value)
-                  }
-                >
-                  {Array.from({ length: data.people }, (_, i) => (
-                    <option value={i} key={i}>
-                      Worker {i + 1}
-                    </option>
-                  ))}
-                  {data.people < 100 && (
-                    <option value={data.people}>+ New identity</option>
-                  )}
-                </select>
-              )}
-            </div>
-          </div>
+            </footer>
+          </>
         )}
-        {audit && (
-          <div className="notice">
-            <ShieldCheck size={17} /> Demo compliance check · Auditor key and
-            amount masking are simulated. Stellar records are public.
-          </div>
-        )}
-        <div className={worker ? "" : "columns"}>
-          <section className="panel board">
-            <div className="between toolbar">
-              <h2>
-                {client
-                  ? "Task overview"
-                  : worker
-                    ? "Task board"
-                    : "Escrow ledger"}{" "}
-                <small>{data.jobs.length}</small>
-              </h2>
-              <div className="actions">
-                <label className="search">
-                  <Search size={15} />
-                  <input
-                    aria-label="Search tasks"
-                    placeholder="Search tasks"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                  />
-                </label>
-                <label className="filter">
-                  <Filter size={14} />
-                  <select
-                    aria-label="Filter by status"
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                  >
-                    <option value="All">All statuses</option>
-                    {order.map((s) => (
-                      <option key={s} value={s}>
-                        {labels[s as Job["status"]]}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            </div>
-            {worker ? (
-              <div className="cards">
-                {visible.map((j) => (
-                  <button
-                    key={j.id}
-                    className="taskcard"
-                    onClick={() => setModal(String(j.id))}
-                  >
-                    <div className="between">
-                      <Glyph kind={meta(j).kind} />
-                      <Badge job={j} />
-                    </div>
-                    <h3>{meta(j).name}</h3>
-                    <p>{meta(j).details}</p>
-                    <div className="between">
-                      <strong>{amount(j.amount)} XLM</strong>
-                      <span>
-                        {j.tier > data.score && <LockKeyhole size={14} />} Tier{" "}
-                        {j.tier}
-                      </span>
-                    </div>
-                    <div className="between">
-                      <Countdown job={j} now={now} snapshot={snapshot} />
-                      <span>
-                        {j.tier > data.score
-                          ? "Locked"
-                          : j.status === "Open"
-                            ? "Claim task"
-                            : j.worker === data.worker && j.status === "Claimed"
-                              ? "Submit work"
-                              : "View task"}{" "}
-                        <ChevronRight size={15} />
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Task</th>
-                      <th>Status</th>
-                      <th>Reward</th>
-                      <th>
-                        {audit
-                          ? "Funds flow"
-                          : snapshot
-                            ? "Time limit"
-                            : "Time left"}
-                      </th>
-                      <th aria-label="Details" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {visible.map((j) => (
-                      <tr key={j.id} onClick={() => setModal(String(j.id))}>
-                        <td>
-                          <button className="task">
-                            <Glyph kind={meta(j).kind} />
-                            <span>
-                              <b>{meta(j).name}</b>
-                              <small>
-                                {tag(j.id)} <em>·</em> Tier {j.tier}
-                              </small>
-                            </span>
-                          </button>
-                        </td>
-                        <td>
-                          <Badge job={j} />
-                        </td>
-                        <td className="money">
-                          {price(j)} <small>XLM</small>
-                        </td>
-                        <td>
-                          {audit ? (
-                            <span className="muted">
-                              {j.status === "Paid"
-                                ? "To worker"
-                                : j.status === "Reclaimed"
-                                  ? "To client"
-                                  : "In escrow"}
-                            </span>
-                          ) : (
-                            <Countdown job={j} now={now} snapshot={snapshot} />
-                          )}
-                        </td>
-                        <td>
-                          {audit && receipt(j) ? (
-                            <a
-                              href={explorer(receipt(j))}
-                              aria-label="Transaction"
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <ArrowUpRight size={16} />
-                            </a>
-                          ) : (
-                            <ChevronRight size={16} />
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {!visible.length && (
-              <div className="empty">
-                No matching tasks.{" "}
-                <button
-                  onClick={() => {
-                    setQuery("");
-                    setFilter("All");
-                  }}
-                >
-                  Clear filters
-                </button>
-              </div>
-            )}
-          </section>
-          {!worker && (
-            <aside className="panel">
-              <div className="between">
-                <h2>Recent activity</h2>
-                <Pulse size={18} className="violet" />
-              </div>
-              <Activity
-                events={data.events.slice(0, 5)}
-                open={() => setModal("events")}
-              />
-            </aside>
-          )}
-        </div>
-        <div className="below between">
-          <span>
-            <ShieldCheck size={15} /> Testnet only · No real funds
-          </span>
-          <a
-            href={explorer(deployment.contract, "contract")}
-            target="_blank"
-            rel="noreferrer"
-          >
-            OrbitEscrow <code>{shorten(deployment.contract)}</code>
-            <ArrowUpRight size={14} />
-          </a>
-        </div>
       </main>
-      <footer>
-        <button className="wrap between" onClick={() => setModal("events")}>
-          <span>
-            <Pulse size={16} />
-            Transaction log <small>{data.events.length}</small>
-          </span>
-          <span>
-            <span className="latest">
-              {data.events[0]?.label} · {shorten(data.events[0]?.hash || "")}
-            </span>
-            <ChevronUp size={16} />
-          </span>
-        </button>
-      </footer>
       {modal === "batch" && (
-        <Modal title="Create task batch" close={close}>
-          <Batch save={(draft) => run("create", 0, draft)} />
+        <Modal title={t("new")} t={t} close={close}>
+          <Batch
+            limit={40 - jobs.length}
+            locale={locale}
+            t={t}
+            save={(draft) =>
+              run("create", { ...draft, first: jobs.length + 1 })
+            }
+          />
         </Modal>
       )}
-      {modal === "events" && (
-        <Modal title="Transaction log" close={close} drawer>
-          <p>Stellar Testnet · Open any receipt in Stellar Expert.</p>
-          <Activity events={data.events} />
+      {modal === "account" && (
+        <Modal title={t("account")} close={close} t={t}>
+          {who}
         </Modal>
       )}
-      {modal === "help" && (
-        <Modal title="How OrbitClear works" close={close}>
+      {modal === "invite" && (
+        <Modal title={t("invite")} close={close} t={t}>
+          {renderLinks}
+        </Modal>
+      )}
+      {(modal === "worker" || modal === "auditor") && (
+        <Modal title={t("invite") + " · " + t(modal)} close={close} t={t}>
           <div className="stack">
-            <p>
-              Start with a recorded workspace or load a fresh demo. Each demo
-              locks 118 Testnet XLM in three tasks.
-            </p>
-            <h3>1 · Client</h3>
-            <p>
-              Open the task in review and approve the delivery. Your sponsor
-              covers account reserves and network fees.
-            </p>
-            <h3>2 · Worker</h3>
-            <p>
-              Check the 25 XLM payout and claim a Tier 1 task. Leave the
-              60-second task untouched. Keep this page open for automatic
-              reclaim.
-            </p>
-            <h3>3 · Auditor</h3>
-            <p>
-              Reveal amounts and open the transaction log to verify the refund
-              and payment. Roles and compliance checks are simulated. Test
-              identities are temporary and custodial.
-            </p>
-            {start}
+            <p>{t(modal === "worker" ? "workerHint" : "auditHint")}</p>
+            <div className="row linkbox">
+              <Link2 />
+              <span dir="ltr">{location.host}/…</span>
+              <CopyButton value={accessLink} t={t} />
+            </div>
+            <p>{t("linkHint")}</p>
           </div>
         </Modal>
       )}
-      {chosen && (
-        <Modal title={tag(chosen.id) + " · Task details"} close={close}>
+      {chosen && data && (
+        <Modal title={tag(chosen.id)} t={t} close={close}>
           <div className="stack">
-            <div className="between">
-              <Glyph kind={meta(chosen).kind} />
-              <Badge job={chosen} />
-            </div>
-            <h2>{meta(chosen).name}</h2>
-            <p>{meta(chosen).details}</p>
-            <div className="summary">
+            <Badge job={chosen} t={t} />
+            <h2 dir="auto">{chosen.name}</h2>
+            {!audit && <p dir="auto">{chosen.details}</p>}
+            <div className="summary stack">
               <div className="between">
-                Reward <b>{price(chosen)} XLM</b>
+                {t("reward")} <b dir="ltr">{money(chosen.amount)} XLM</b>
               </div>
               <div className="between">
-                Eligibility <b>Tier {chosen.tier}</b>
+                {t("tier")} <b>{chosen.tier.toLocaleString(locale)}</b>
               </div>
               <div className="between">
-                Delivery window <b>{chosen.ttl / 60} min</b>
+                {t("deadline")} <b>{duration(chosen.ttl, locale)}</b>
               </div>
               {chosen.status === "Claimed" && (
-                <Countdown job={chosen} now={now} snapshot={snapshot} />
+                <TimeLeft job={chosen} now={now} locale={locale} />
               )}
-              <div className="between">
-                Client <code>{shorten(data.owner)}</code>
-              </div>
               {chosen.worker && (
                 <div className="between">
-                  Worker <code>{shorten(chosen.worker)}</code>
+                  {t("worker")} <code dir="ltr">{short(chosen.worker)}</code>
                 </div>
               )}
               {chosen.delivery && (
                 <div className="between">
-                  Delivery digest{" "}
-                  <code title={chosen.delivery}>
-                    {shorten(chosen.delivery)}
-                  </code>
-                </div>
-              )}
-              {audit && (
-                <div className="between">
-                  Compliance <span className="badge Paid">Demo verified</span>
+                  {t("digest")}{" "}
+                  <div className="row">
+                    <code dir="ltr">{short(chosen.delivery)}</code>
+                    <CopyButton value={chosen.delivery} t={t} />
+                  </div>
                 </div>
               )}
             </div>
-            {meta(chosen).url && chosen.delivery && (
-              <a target="_blank" rel="noreferrer" href={meta(chosen).url}>
-                Open{" "}
-                {meta(chosen).url === "https://stellar.org/learn"
-                  ? "sample "
-                  : ""}
-                delivery <ExternalLink size={15} />
-              </a>
-            )}
-            {receipt(chosen) && (
-              <a
-                href={explorer(receipt(chosen))}
-                target="_blank"
-                rel="noreferrer"
-              >
-                View {chosen.payout ? "payout" : "transaction"} on Stellar
-                Expert <ArrowUpRight size={16} />
+            {chosen.url && !audit && (
+              <a href={chosen.url} target="_blank" rel="noreferrer nofollow">
+                {t("delivery")} · <bdi>{new URL(chosen.url).host}</bdi>
+                <ExternalLink />
               </a>
             )}
             {controls(chosen)}
+            <Events
+              t={t}
+              locale={locale}
+              items={data.events.filter((e) => belongs(chosen.id, e))}
+            />
           </div>
         </Modal>
       )}
-      {busy && (
+      {busy && busy !== "refresh" && (
         <div className="busy" role="status">
           <div>
-            <LoaderCircle size={24} className="spin" />
-            <b>{copy[busy]}</b>
-            <p>
-              {busy === "pay"
-                ? "Waiting for three ledger confirmations."
-                : "Waiting for the Stellar network."}
-            </p>
+            <LoaderCircle className="spin" />
+            <b>{t(busy === "invite" ? "loading" : "confirming")}</b>
+            {busy === "pay" && <p>{t("Paying")} · Stellar Testnet</p>}
           </div>
         </div>
       )}
