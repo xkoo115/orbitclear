@@ -12,7 +12,12 @@ function session(token?: string) {
   ): Promise<Board & { token: string }> => {
     const r = await fetch(origin + "/api/orbit", {
       method: "POST",
-      headers: { origin, cookie, "content-type": "application/json" },
+      headers: {
+        origin,
+        cookie,
+        connection: "close",
+        "content-type": "application/json",
+      },
       body: JSON.stringify({ action, token, ...fields }),
     });
     const data = await r.json();
@@ -124,6 +129,6 @@ async function verify() {
   await owner("cancel", { id: 2 });
 }
 verify().catch((e) => {
-  console.error(e.message.slice(0, 200));
+  console.error(e.message.slice(0, 180), e.cause?.code);
   process.exitCode = 1;
 });

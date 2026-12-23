@@ -725,10 +725,10 @@ export default function Home() {
                   <h2>{t("account")}</h2>
                   <div className="summaryRows">
                     {[
-                      [data.role, accountId],
+                      [worker ? "worker" : "client", accountId],
                       [
-                        client ? "contract" : "client",
-                        client ? deployment.contract : data.owner,
+                        worker ? "client" : "contract",
+                        worker ? data.owner : deployment.contract,
                       ],
                     ].map(
                       ([k, id]) =>

@@ -1,4 +1,4 @@
-import {withWorkflow} from "workflow/next";
+import { withWorkflow } from "workflow/next";
 export default withWorkflow({
   devIndicators: false,
   outputFileTracingRoot: process.cwd(),

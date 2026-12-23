@@ -1375,3 +1375,72 @@ html[dir="rtl"] :is(h1, h2, h3, b, strong) {
   width: auto;
   margin: 4px 4px 0 0;
 }
+.film {
+  width: min(1060px, 92vw);
+  margin: 20px auto 55px;
+}
+.film .brand {
+  color: var(--ink);
+}
+.film video {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16/9;
+  background: #071c24;
+  border-radius: 18px;
+  box-shadow: 0 15px 32px #122b3212;
+  margin: 22px 0 26px;
+}
+.film h1 {
+  font-size: clamp(22px, 3vw, 32px);
+}
+.film p {
+  margin: 9px 0 16px;
+  line-height: 1.65;
+}
+.filmReceipts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin: 22px auto;
+}
+.filmReceipts a {
+  display: grid;
+  padding: 18px 22px;
+  gap: 7px;
+  color: var(--text);
+}
+.filmReceipts a:hover {
+  border-color: var(--green);
+}
+.filmReceipts strong {
+  color: var(--ink);
+  font-size: 24px;
+}
+.filmReceipts code {
+  display: flex;
+  align-items: center;
+  color: var(--green);
+  gap: 8px;
+}
+@media (max-width: 680px) {
+  .filmReceipts {
+    grid-template-columns: 1fr;
+  }
+  .filmReceipts a {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+  .filmReceipts code {
+    grid-column: 1/-1;
+  }
+  .film .brand {
+    font-size: 18px;
+  }
+  .film .between > a:not(.brand) {
+    font-size: 12px;
+  }
+  .film video {
+    border-radius: 10px;
+  }
+}

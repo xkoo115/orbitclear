@@ -1,6 +1,6 @@
 # OrbitClear
 
-[Open OrbitClear](https://orbitclear-phi.vercel.app) · [View contract](https://stellar.expert/explorer/testnet/contract/CA6ZTEQJ66EB5SVLJMY4UZ642MLRODJIWCNGYUQCU55HXGFERSKAG5BX) · [Project on DoraHacks](https://dorahacks.io/build/56107)
+[Watch the 2:30 English walkthrough](https://orbitclear-phi.vercel.app/walkthrough) · [Open OrbitClear](https://orbitclear-phi.vercel.app) · [View contract](https://stellar.expert/explorer/testnet/contract/CA6ZTEQJ66EB5SVLJMY4UZ642MLRODJIWCNGYUQCU55HXGFERSKAG5BX) · [Project on DoraHacks](https://dorahacks.io/build/56107)
 
 ![OrbitClear. Work first. Wallet on payday.](docs/cover.png)
 
@@ -25,10 +25,12 @@ Open [localhost:3000](http://localhost:3000). A local server without ORBIT_SESSI
 1. **Client** · Choose **New batch**. Set a title, delivery instructions, 1–8 tasks, reward, time window and tier. The first batch requests free test XLM for the client from Friendbot. Each new workspace supports 40 tasks. A client can withdraw unclaimed work.
 2. **Worker** · The client opens **Invite → Worker** and copies a private link. Open it in a separate browser profile or on another device. The client's browser cannot claim its own job. Each participant keeps their own browser cookie. Claim an open task and submit an HTTPS delivery link before the deadline.
 3. **Settlement** · In the client workspace, refresh, inspect the submitted link and choose **Approve and pay**. Check the worker balance and credit after confirmation. One paid job unlocks Tier 1 for that worker in this workspace.
-4. **Recovery** · A claim starts the deadline. For a short test choose one minute and leave a claimed task undelivered. Keep a client or worker page open. After expiry the page requests a refund. Reopen the funded task if needed. A timely submission blocks timeout recovery.
+4. **Recovery** · A claim starts the deadline. For a short test choose one minute and leave a claimed task undelivered. Close both pages. A server workflow wakes after the deadline, verifies the claimant and ledger state, then requests a refund. An open page can also trigger recovery. Reopen the funded task if needed. A timely submission blocks timeout recovery.
 5. **Auditor** · Use an auditor invitation in another browser. Open transactions in Stellar Expert. The API excludes delivery links and instructions from this role, and rejects writes. The amount toggle is a display preference. Stellar amounts are public.
 
-Invitations are bearer links valid for 30 days. Only share them with intended participants. Each role can use the link from multiple devices. A new browser cookie creates a separate identity, even with the same worker link. Keep the original browser profile and invitation to resume. Personal accounts are custodial and tied to a one-year HttpOnly cookie. There is no identity recovery if the cookie or server secret is lost.
+Invitations are bearer links valid for 30 days. Only share them with intended participants. Each role can use the link from multiple devices. A new browser cookie creates a separate identity, even with the same worker link. Keep the original browser profile and invitation to resume. Personal accounts are custodial and tied to a one-year HttpOnly cookie. Before clearing cookies, use **Account → Account recovery → Back up**. Set a unique password of at least 12 characters. Store the downloaded .orbit file separately from the password. On a new browser, choose **Restore access**, select the file and confirm the account switch. Back up any existing identity first. Restoring an expired worker or auditor link requires a fresh invitation. A stolen backup plus its password permits access. A server secret change or loss invalidates prior backups. Keep that secret in a managed store.
+
+The recording follows two tasks from [10 XLM locked](https://stellar.expert/explorer/testnet/tx/8eb4204fe38de137f1a9e5cf4e6696f03a677c245cdbe32d9626a249ae53d772) to [5 XLM paid](https://stellar.expert/explorer/testnet/tx/e1e466f022ad7fcccbeabccb5eed37046692bbf467f818dc5e10aec65ea42b93) and [5 XLM refunded](https://stellar.expert/explorer/testnet/tx/d763e08e13524be1c95ad2b9735ef1a19621aee3b01fa226d4a03afd592af96e). The application was run locally with real Testnet transactions. The film uses edited screen captures, compressed waiting periods, English captions and synthetic narration.
 
 ## Settlement design
 
@@ -67,9 +69,12 @@ The current contract ID is `CA6ZTEQJ66EB5SVLJMY4UZ642MLRODJIWCNGYUQCU55HXGFERSKA
 
 ## Verification
 
+- Production builds run the Node test suite before bundling. Run `npm run check` for a read-only check of the published workspace, API, Testnet passphrase and deployed WASM digest. Use `ORBIT_URL` to select a different host. A daily Vercel health probe is configured in vercel.json. Check the status of GET /api/health in the project logs. An unhealthy response returns HTTP 503. This probe does not send third-party notifications.
+- `npm run recovery` verifies an export and restore across fresh cookie jars, origin checks and damaged-file rejection against a running server. The password stays in the browser. The encrypted file wraps a server-sealed authorization credential. Do not log cookies, grants or recovery payloads.
+
 - `npm test` checks amounts, delivery input, sponsorship signatures, role grants, encrypted metadata isolation and translation coverage. `npm run build` produces the production bundle.
 - `npm run proof` performs read-only verification of the above deployment, payment operations, credit and refund against Horizon.
-- `npm run smoke` uses separate cookie jars with a running application. It creates fresh Testnet accounts, submits actual transactions, checks access denial, zero starting balance, payout, duplicate rejection, tier unlock and a 65-second expiry wait. The default URL is http://127.0.0.1:3000. Override with ORBIT_URL. This command spends test XLM only.
+- `npm run smoke` uses separate cookie jars with a running application. It creates fresh Testnet accounts, submits actual transactions, checks access denial, zero starting balance, payout, duplicate rejection, tier unlock and a server-initiated refund without a browser reclaim request. The default URL is http://127.0.0.1:3000. Override with ORBIT_URL. This command spends test XLM only.
 - `cargo test --locked --lib --manifest-path contracts/orbit_escrow/Cargo.toml` runs isolated contract tests. Authorization shortcuts in the Rust test harness are excluded from the deployed WASM. The network tests use signed transactions.
 - To deploy another instance with Rust 1.91.1, run `rustup target add wasm32v1-none`, then `cargo build --locked --release --target wasm32v1-none --manifest-path contracts/orbit_escrow/Cargo.toml` and `npm run deploy:contract`. This updates lib/deployment.json. Rebuild, run the network tests and update the public receipt references for the new instance.
 
@@ -77,6 +82,6 @@ The current contract ID is `CA6ZTEQJ66EB5SVLJMY4UZ642MLRODJIWCNGYUQCU55HXGFERSKA
 
 Account creation and payment are atomic within the Classic transaction. The two surrounding Soroban calls are separate. The trusted relayer represents users, signs for the client and worker, and attests a successful Classic receipt before issuing credit. A pending payment can be resumed with the same committed hash. A failed envelope or sequence conflict can require manual reconciliation. Neither review disputes nor unresponsive clients are automatically adjudicated.
 
-Browser-triggered refunds resume on return. Unattended operation needs a keeper, durable key recovery, storage renewal, monitoring and abuse controls. Horizon history and Testnet data may expire or reset. This release supports Testnet only. It has no real-money custody, KYC certification or independent security audit.
+[Durable checks](workflows/escrow.ts) are scheduled before claims and payout reservations. The service re-reads the ledger before acting. A delayed payment check can resume only a payment already in the Paying state with its committed hash. A claim can only be reclaimed if still undelivered at ledger expiry. On Vercel, workflow availability, deployment retention and plan limits apply. Self-hosted instances need a continuously available workflow runtime and persistent storage. Previously created claims without a scheduled run still use the page fallback. Checks can be delayed or exhaust retries. Further operational work includes dispute handling, long-term archival renewal, key management and rate limiting. Horizon history and Testnet data may expire or reset. This release supports Testnet only. It has no real-money custody, KYC certification or independent security audit.
 
 [MIT license](LICENSE)

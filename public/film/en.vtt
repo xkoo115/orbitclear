@@ -1,0 +1,115 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.000
+Can you pay someone who doesn't have a funded wallet yet?
+
+00:00:05.000 --> 00:00:09.950
+Here's how OrbitClear handles a first payout on Stellar Testnet.
+
+00:00:10.000 --> 00:00:13.000
+I'm signed in as the client.
+
+00:00:13.000 --> 00:00:19.950
+I'll choose New batch and split a documentation assignment into two separate tasks.
+
+00:00:20.000 --> 00:00:23.000
+Each task pays five test lumens.
+
+00:00:23.000 --> 00:00:26.400
+I'll set a one-minute window for this run.
+
+00:00:26.400 --> 00:00:29.950
+Fund and publish locks ten lumens in escrow.
+
+00:00:30.000 --> 00:00:32.600
+Now I'll invite a worker.
+
+00:00:32.600 --> 00:00:37.000
+I copy the private link and open it in a separate browser session.
+
+00:00:37.000 --> 00:00:39.950
+The client can't claim their own work.
+
+00:00:40.000 --> 00:00:42.000
+Here's the worker's view.
+
+00:00:42.000 --> 00:00:45.000
+The balance is zero. No deposit is required.
+
+00:00:45.000 --> 00:00:49.950
+When I claim the first task, the countdown starts.
+
+00:00:50.000 --> 00:00:55.400
+I paste the link to the finished guide and submit it.
+
+00:00:55.400 --> 00:00:59.950
+The contract records a digest, and the delivery is now in review.
+
+00:01:00.000 --> 00:01:02.000
+Back in the client workspace,
+
+00:01:02.000 --> 00:01:07.600
+I check the delivery, confirm the reward, and click Approve and pay.
+
+00:01:07.600 --> 00:01:09.950
+Let's follow the transaction.
+
+00:01:10.000 --> 00:01:14.000
+The client sponsors the account reserves and covers the network fee.
+
+00:01:14.000 --> 00:01:19.950
+Stellar creates the account and transfers the reward in one transaction.
+
+00:01:20.000 --> 00:01:24.500
+There's the full five lumens in the worker's wallet.
+
+00:01:24.500 --> 00:01:29.950
+One completed payment also earns a credit, unlocking tier one assignments.
+
+00:01:30.000 --> 00:01:35.000
+For the second task, let's see what happens if the worker disappears.
+
+00:01:35.000 --> 00:01:39.950
+I'll claim it, leave it unfinished, and close both sessions.
+
+00:01:40.000 --> 00:01:42.800
+We've skipped ahead past the deadline.
+
+00:01:42.800 --> 00:01:46.700
+The background service checks the contract and triggers a refund.
+
+00:01:46.700 --> 00:01:49.950
+Five lumens go back to the client.
+
+00:01:50.000 --> 00:01:53.800
+An auditor has a separate, read-only invitation.
+
+00:01:53.800 --> 00:01:57.400
+They can inspect the payment and the refund,
+
+00:01:57.400 --> 00:01:59.950
+but can't open the worker's delivery link.
+
+00:02:00.000 --> 00:02:03.000
+Every transaction has a receipt.
+
+00:02:03.000 --> 00:02:06.450
+Open the hash in Stellar Expert to check the account,
+
+00:02:06.450 --> 00:02:09.950
+the amount, and the operations behind the payout.
+
+00:02:10.000 --> 00:02:14.800
+From Account, you can also save an encrypted backup.
+
+00:02:14.800 --> 00:02:19.950
+Keep the file and its password separate, so you can restore access on another device.
+
+00:02:20.000 --> 00:02:24.500
+Two assignments. One sponsored payment. One refund.
+
+00:02:24.500 --> 00:02:28.300
+OrbitClear connects every step to a verifiable record on Stellar.
+
+00:02:28.300 --> 00:02:29.950
+Thanks for watching.
