@@ -1,0 +1,6 @@
+contracts/
+docs/
+scripts/
+tests/
+*.md
+.env*
